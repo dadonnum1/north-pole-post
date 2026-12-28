@@ -24,6 +24,7 @@ GATEWAYS = [os.environ["SPRITES_GATEWAY"]] if os.environ.get("SPRITES_GATEWAY") 
 ]
 MODEL = os.environ.get("AGENT_MODEL", "openai/gpt-4o-mini")
 EMBED_MODEL = os.environ.get("AGENT_EMBED_MODEL", "openai/text-embedding-3-small")
+STARTED = time.time()
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://north-pole-post-cajy7.sprites.app").rstrip("/")
 CARDWALL_REPO = os.environ.get("CARDWALL_REPO", "dadonnum1/north-pole-post")
 
@@ -183,7 +184,14 @@ def pinecone_query(q, top_k=8):
         return []
 
 def brain(prompt, system=None):
-    conn = find_connector("openrouter")
+    # Any model connector granted later lights this up: OpenAI-compatible
+    # providers first, then Anthropic-style. Managed OpenRouter needs
+    # prepaid credits (verified Dec 28), so rules mode is the free floor.
+    conn = None; provider = None
+    for name in ("openrouter", "openai", "gemini", "ollama", "meta", "mistral", "groq", "together_ai", "fireworks", "cerebras", "deepinfra", "perplexity", "claude", "anthropic"):
+        conn = find_connector(name)
+        if conn:
+            provider = name; break
     if not conn:
         return None, "rules"
     system = system or (
@@ -192,6 +200,12 @@ def brain(prompt, system=None):
         "Be concrete, useful, and a little festive. No fluff."
     )
     try:
+        if provider in ("claude", "anthropic"):
+            out = gateway_call(conn, "v1/messages", "POST", {
+                "model": os.environ.get("AGENT_CLAUDE_MODEL", "claude-sonnet-4-5"),
+                "max_tokens": 700, "system": system,
+                "messages": [{"role": "user", "content": prompt}]}, timeout=30)
+            return out["content"][0]["text"], provider
         out = gateway_call(conn, "chat/completions", "POST", {
             "model": MODEL,
             "messages": [
@@ -199,7 +213,7 @@ def brain(prompt, system=None):
                 {"role": "user", "content": prompt}
             ]
         }, timeout=30)
-        return out["choices"][0]["message"]["content"], "openrouter"
+        return out["choices"][0]["message"]["content"], provider
     except Exception as e:
         log("brain failed (fail-soft to rules):", e)
         return None, "error"
@@ -552,6 +566,96 @@ def ask(question):
             f"- {m['metadata']['text']}" for m in matches[:6] if m.get("metadata")), "rules"
     return "Nothing matching in the notes yet. Tell me and I'll file it.", "rules"
 
+
+# ---------- pass 3 extras ----------
+def status():
+    ev = evidence()
+    return {"agent": "north-pole-post", "live": True,
+            "uptime_s": int(time.time() - STARTED),
+            "features": ["notes/tasks/reminders/tags", "daily brief + NEXT STITCH",
+                         "GitHub issue sync (done closes issue)", "ugly sweater knitter",
+                         "cardwall publish/read-back", "voice in/out (browser)",
+                         "scheduled elf check-in (Sprites automation)",
+                         "multi-connector brain (lights up if a model connector is granted)", "picture card /card.svg", "little video /video + /demo.mp4", "browser voice call to the elf (real phone call needs Twilio account+number, not faked)",
+                         "/api/evidence checkable claims"],
+            "evidence": ev}
+
+def elf_checkin():
+    """Scheduled daily check-in: sync tasks, post brief as GitHub issue.
+    Run by a Sprites automation (cron, wakes the Sprite) — the agent
+    works while its owner sleeps. Deduped per day via issue title search."""
+    conn = github_conn()
+    brief, via = daily_brief()
+    sync = sync_tasks()
+    if not conn:
+        return {"ok": False, "error": "GitHub connector not granted", "brief": brief, "sync": sync}
+    today = time.strftime("%Y-%m-%d")
+    title = f"🎄 Elf check-in {today}"
+    try:
+        existing = gateway_call(conn, f"repos/{CARDWALL_REPO}/issues?state=all&per_page=30", timeout=15)
+        for i in existing if isinstance(existing, list) else []:
+            if i.get("title") == title:
+                return {"ok": True, "deduped": True, "issue": i.get("html_url"), "sync": sync}
+        svg_url = PUBLIC_URL + "/sweater.svg?msg=" + quote("Elf check-in " + today)
+        body = ("![sweater](" + svg_url + ")\n\nPosted by North Pole Post on a "
+                "Sprites automation schedule — no human awake, credential never "
+                "on the Sprite.\n\n```\n" + brief + "\n```\n\nLive: " + PUBLIC_URL)
+        out = gateway_call(conn, f"repos/{CARDWALL_REPO}/issues", "POST",
+                           {"title": title, "body": body}, timeout=20)
+        return {"ok": bool(out.get("html_url")), "issue": out.get("html_url"),
+                "number": out.get("number"), "sync": sync, "via": via}
+    except Exception as e:
+        log("elf checkin failed (fail-soft):", e)
+        return {"ok": False, "error": str(e)[:300], "sync": sync}
+
+def github_sweater():
+    gh = github_profile()
+    if not gh.get("connected"):
+        return knit_sweater("GitHub not connected yet")
+    u = gh["user"]; repos = gh.get("repos", [])
+    msg = (f"@{u.get('login')} · {u.get('public_repos')} repos · "
+           f"{gh.get('total_stars')} stars · " +
+           " · ".join(r["name"] for r in repos[:4]))
+    return knit_sweater(msg)
+
+
+def brief_card_svg():
+    """1200x630 share picture card: brief + next stitch + sweater palette."""
+    brief, _ = daily_brief()
+    ns = next_stitch()
+    gh = github_profile()
+    lines = [l for l in brief.split("\n") if l.strip()][:7]
+    body = "".join(f'<text x="70" y="{250+i*42}" font-family="Georgia,serif" font-size="30" fill="#fff8e7">{xml_escape(l[:58])}</text>' for i,l in enumerate(lines))
+    lights = "".join(f'<circle cx="{60+i*52}" cy="52" r="13" fill="{c}"><animate attributeName="opacity" values="0.25;1;0.25" dur="1.2s" begin="{i/6:.1f}s" repeatCount="indefinite"/></circle>' for i,c in enumerate(["#e63946","#ffd166","#06d6a0","#118ab2","#f72585"]*5))
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
+<rect width="1200" height="630" fill="#0b3d2e"/>{lights}
+<text x="70" y="140" font-family="Georgia,serif" font-size="64" font-weight="bold" fill="#fff8e7">🎄 North Pole Post</text>
+<text x="70" y="195" font-family="Georgia,serif" font-size="30" fill="#ffd166">personal agent on a Fly Sprite · @{(gh.get("user") or {}).get("login") or "elf"} via Sprites connector</text>
+{body}
+<rect x="60" y="520" width="1080" height="70" rx="16" fill="#e63946"/>
+<text x="85" y="565" font-family="Georgia,serif" font-size="30" fill="#fff">NEXT STITCH: {xml_escape(ns["action"][:62])}</text>
+</svg>"""
+
+VIDEO_PAGE = """<!doctype html><meta charset=utf-8><title>North Pole Post video</title>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<style>body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding:20px;text-align:center}
+video,img{max-width:min(960px,96vw);border-radius:16px}a{color:#ffd166}</style>
+<h1>🎄 North Pole Post — little video</h1>
+<video controls autoplay muted loop playsinline src="/demo.mp4"></video>
+<p>Animated brief card, generated by the elf. <a href="/card.svg">Share picture card</a> · <a href="/">Open agent</a></p>
+<img src="/card.svg" alt="brief card">"""
+
+STATUS_PAGE = """<!doctype html><meta charset=utf-8><title>North Pole Post status</title>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<style>body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding:20px}
+.card{background:#fff8e7;color:#17301f;border-radius:14px;padding:14px 16px;margin:12px 0;white-space:pre-wrap;word-break:break-word}
+a{color:#ffd166}</style>
+<h1>🎄 North Pole Post — live status</h1>
+<p>Every claim below is fetched live from the agent. <a href="/">Open the agent</a> · <a href="/api/evidence">raw evidence JSON</a></p>
+<div id=s class=card>Checking…</div>
+<script>fetch('/api/status').then(r=>r.json()).then(d=>{
+s.textContent=JSON.stringify(d,null,2)}).catch(e=>s.textContent='Error '+e)</script>"""
+
 # ---------- HTTP + better UI ----------
 PAGE = """<!doctype html>
 <meta charset=utf-8>
@@ -585,7 +689,13 @@ small{opacity:.8}
   <button onclick=syncTasks()>✅ Sync tasks to GitHub issues</button>
   <button onclick=voiceIn()>🎤 Speak a note</button>
   <button onclick=voiceBrief()>🔊 Hear the brief</button>
+  <button onclick=callElf()>📞 Call the elf</button>
+  <a href="/video"><button type=button>🎬 Little video</button></a>
+  <a href="/card.svg"><button type=button>🖼️ Picture card</button></a>
   <button onclick=evidence()>🔎 Live evidence</button>
+  <button onclick=ghSweater()>🧶 Sweater from my GitHub</button>
+  <button onclick=checkin()>🎄 Elf check-in now</button>
+  <a href="/status"><button type=button>📟 Status page</button></a>
 </p>
 <div id=stitch></div>
 <div id=sweater></div>
@@ -691,6 +801,29 @@ async function voiceBrief(){
     const u=new SpeechSynthesisUtterance(r.brief.replace(/[#*]/g,'')); u.rate=1.02; speechSynthesis.speak(u);
   }catch(e){show('Error: '+e)}
 }
+async function ghSweater(){sweater.innerHTML='<div class=card>Knitting from GitHub…</div>';
+  try{const r=await j('/api/sweater-github');sweater.innerHTML='<div class=card>'+r.svg+'<div class=meta>'+esc(r.seed_text)+'</div></div>'}
+  catch(e){show('Error: '+e)}}
+async function checkin(){show('Elf checking in…');
+  try{const r=await j('/api/checkin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  show(r.ok?('🎄 Check-in posted: '+r.issue+(r.deduped?' (already posted today)':'')):('Check-in failed: '+r.error));loadCardwall()}
+  catch(e){show('Error: '+e)}}
+let calling=false;
+function callElf(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(calling){calling=false;speechSynthesis.cancel();show('📞 Call ended.');return}
+  if(!SR){show('📞 Browser voice call needs Chrome/Edge speech recognition. Real outbound phone call needs a Twilio account + number — not connected, not faked.');return}
+  calling=true; show('📞 Calling the elf… (browser voice call, tap Call again to hang up)');
+  const greet=new SpeechSynthesisUtterance('North Pole Post, elf speaking. Ask me about your notes, or say brief.'); 
+  greet.onend=()=>{if(calling)listen()}; speechSynthesis.speak(greet);
+  function listen(){const rec=new SR();rec.lang='en-US';
+    rec.onresult=async e=>{const q=e.results[0][0].transcript;show('📞 You: '+q);
+      let ans; if(/brief/i.test(q)){const r=await j('/api/brief');ans=r.brief}
+      else{const r=await j('/api/note',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q.endsWith('?')?q:q+'?'})});ans=r.reply||'Filed.'}
+      show('📞 You: '+q+'\n🧝 Elf: '+ans);
+      const u=new SpeechSynthesisUtterance(ans.replace(/[#*]/g,''));u.onend=()=>{if(calling)listen()};speechSynthesis.speak(u)};
+    rec.onerror=e=>{if(calling)show('📞 Call error: '+e.error)};rec.start()}
+}
 loadNotes(); loadGithub(); loadCardwall(); evidence();
 </script>
 """
@@ -744,6 +877,30 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif u.path == "/status":
+            body = STATUS_PAGE.encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        elif u.path == "/api/status":
+            self.send_json(status())
+        elif u.path == "/api/sweater-github":
+            svg, msg = github_sweater(); self.send_json({"svg": svg, "seed_text": msg})
+        elif u.path == "/card.svg":
+            body = brief_card_svg().encode()
+            self.send_response(200); self.send_header("Content-Type", "image/svg+xml")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        elif u.path == "/video":
+            body = VIDEO_PAGE.encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        elif u.path == "/demo.mp4":
+            path = os.path.join(os.path.dirname(__file__), "demo.mp4")
+            if os.path.exists(path):
+                body = open(path, "rb").read()
+                self.send_response(200); self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            else:
+                self.send_json({"error": "demo.mp4 not generated yet"}, 404)
         elif u.path == "/api/box/search":
             self.send_json({"box": box_search(q.get("q", [""])[0])})
         else:
@@ -755,7 +912,7 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             payload = {}
         if u.path == "/api/note":
-            text = (payload.get("text") or "").strip()
+            text = (payload.get("text") or "").strip()[:500]
             if not text:
                 return self.send_json({"error": "text required"}, 400)
             if text.endswith("?"):
@@ -769,6 +926,8 @@ class H(BaseHTTPRequestHandler):
             self.send_json({"svg": svg, "seed_text": msg})
         elif u.path == "/api/sync-tasks":
             self.send_json(sync_tasks())
+        elif u.path == "/api/checkin":
+            self.send_json(elf_checkin())
         elif u.path == "/api/publish":
             self.send_json(publish_cardwall(payload.get("text") or ""))
         elif u.path == "/api/done":
