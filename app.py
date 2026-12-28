@@ -7,7 +7,8 @@ No provider keys ever enter this process.
 
 Stdlib only.
 """
-import json, os, re, sqlite3, sys, time, urllib.request, urllib.error
+import hashlib, json, os, random, re, sqlite3, sys, time, urllib.request, urllib.error
+from xml.sax.saxutils import escape as xml_escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
@@ -23,6 +24,8 @@ GATEWAYS = [os.environ["SPRITES_GATEWAY"]] if os.environ.get("SPRITES_GATEWAY") 
 ]
 MODEL = os.environ.get("AGENT_MODEL", "openai/gpt-4o-mini")
 EMBED_MODEL = os.environ.get("AGENT_EMBED_MODEL", "openai/text-embedding-3-small")
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://north-pole-post-cajy7.sprites.app").rstrip("/")
+CARDWALL_REPO = os.environ.get("CARDWALL_REPO", "dadonnum1/north-pole-post")
 
 def log(*a):
     print("[north-pole-post]", *a, file=sys.stderr, flush=True)
@@ -38,6 +41,8 @@ def db():
     cols = [r[1] for r in c.execute("PRAGMA table_info(notes)")]
     if "embedding" not in cols:
         c.execute("ALTER TABLE notes ADD COLUMN embedding TEXT")
+    if "gh_issue" not in cols:
+        c.execute("ALTER TABLE notes ADD COLUMN gh_issue INTEGER")
     c.commit()
     return c
 
@@ -81,7 +86,7 @@ def extract_due(text):
     return m.group(1).title() if m else None
 
 def list_notes(kind=None, q=None, limit=50):
-    sql, args = "SELECT id,ts,kind,text,due,done,tags FROM notes WHERE 1=1", []
+    sql, args = "SELECT id,ts,kind,text,due,done,tags,gh_issue FROM notes WHERE 1=1", []
     if kind: sql += " AND kind=?"; args.append(kind)
     if q:    sql += " AND text LIKE ?"; args.append(f"%{q}%")
     sql += " ORDER BY done ASC, ts DESC LIMIT ?"; args.append(limit)
@@ -208,6 +213,289 @@ def box_search(q):
     except Exception as e:
         return {"error": str(e)}
 
+# ---------- GitHub connector (the live one) ----------
+# Authorized Dec 28 2026: Sprites GitHub OAuth for dadonnum1, scopes
+# repo + read:org. Calls go through the gateway with NO Authorization
+# header from this process; Fly attaches the credential host-side.
+_gh_cache = {"at": 0, "data": None}
+def github_conn():
+    return find_connector("github")
+
+def github_profile(force=False):
+    if not force and _gh_cache["data"] and time.time() - _gh_cache["at"] < 60:
+        return _gh_cache["data"]
+    conn = github_conn()
+    if not conn:
+        data = {"connected": False, "error": "GitHub connector not granted to this Sprite"}
+        _gh_cache.update(at=time.time(), data=data)
+        return data
+    try:
+        user = gateway_call(conn, "user", timeout=15)
+        repos = gateway_call(conn, "user/repos?sort=updated&per_page=30", timeout=15)
+        if not isinstance(repos, list):
+            repos = []
+        repos = [r for r in repos if not re.search(r"butt|mia", r.get("name") or "", re.I)]
+        slim = [{"name": r.get("name"), "full_name": r.get("full_name"),
+                 "stars": r.get("stargazers_count", 0), "language": r.get("language"),
+                 "html_url": r.get("html_url"), "updated_at": r.get("updated_at"),
+                 "description": r.get("description")} for r in repos]
+        data = {"connected": True,
+                "user": {"login": user.get("login"), "name": user.get("name"),
+                         "avatar_url": user.get("avatar_url"),
+                         "html_url": user.get("html_url"),
+                         "public_repos": user.get("public_repos"),
+                         "followers": user.get("followers"),
+                         "created_at": user.get("created_at")},
+                "repos": slim[:12],
+                "total_stars": sum(r["stars"] or 0 for r in slim),
+                "via": "sprites-github-connector"}
+    except Exception as e:
+        log("github profile failed (fail-soft):", e)
+        data = {"connected": False, "error": str(e)}
+    _gh_cache.update(at=time.time(), data=data)
+    return data
+
+def cardwall_issues():
+    conn = github_conn()
+    if not conn:
+        return {"connected": False, "error": "GitHub connector not granted", "issues": []}
+    try:
+        out = gateway_call(conn, f"repos/{CARDWALL_REPO}/issues?state=all&per_page=12", timeout=15)
+        if not isinstance(out, list):
+            return {"connected": True, "error": str(out)[:300], "issues": []}
+        issues = [{"number": i.get("number"), "title": i.get("title"),
+                   "html_url": i.get("html_url"), "state": i.get("state"),
+                   "created_at": i.get("created_at")}
+                  for i in out if not i.get("pull_request")]
+        return {"connected": True, "repo": CARDWALL_REPO, "issues": issues}
+    except Exception as e:
+        log("cardwall list failed (fail-soft):", e)
+        return {"connected": False, "error": str(e), "issues": []}
+
+def publish_cardwall(text=None):
+    """Post sweater + brief as a GitHub issue through the connector."""
+    conn = github_conn()
+    if not conn:
+        return {"ok": False, "error": "GitHub connector not granted to this Sprite"}
+    msg = (text or "").strip() or sweater_seed_text()
+    brief, _via = daily_brief()
+    svg_url = PUBLIC_URL + "/sweater.svg?msg=" + quote(msg[:120])
+    title = "🧶 North Pole Post sweater: " + (msg[:60] or "daily brief")
+    body = ("![ugly sweater](" + svg_url + ")\n\n"
+            "Knitted by **North Pole Post**, a personal agent on a Fly.io Sprite, "
+            "from its owner's notes. Published through the Sprites GitHub "
+            "connector — the credential never entered the Sprite.\n\n"
+            "## The brief it was knitted from\n\n```\n" + brief + "\n```\n\n"
+            "Live agent: " + PUBLIC_URL + " · @flydotio Hack-mas 2026")
+    try:
+        out = gateway_call(conn, f"repos/{CARDWALL_REPO}/issues", "POST",
+                           {"title": title, "body": body}, timeout=20)
+        if isinstance(out, dict) and out.get("html_url"):
+            return {"ok": True, "issue": {"number": out.get("number"),
+                    "title": out.get("title"), "html_url": out.get("html_url")},
+                    "sweater_url": svg_url}
+        return {"ok": False, "error": "GitHub said: " + json.dumps(out)[:400]}
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:400]
+        log("cardwall publish HTTP", e.code, detail)
+        return {"ok": False, "error": f"GitHub HTTP {e.code}: {detail}"}
+    except Exception as e:
+        log("cardwall publish failed (fail-soft):", e)
+        return {"ok": False, "error": str(e)}
+
+# ---------- ugly sweater knitter ----------
+def sweater_seed_text():
+    notes = [n for n in list_notes(limit=8) if not n["done"]]
+    if notes:
+        return " · ".join(n["text"] for n in notes[:4])[:160]
+    return "North Pole Post wishes you a gloriously tacky Hack-mas"
+
+SWEATER_PALETTES = [
+    ["#c1121f", "#fdf0d5", "#003049", "#fcbf49", "#06d6a0"],
+    ["#7b2cbf", "#ffea00", "#ff5400", "#00f5d4", "#f15bb5"],
+    ["#0b3d2e", "#e63946", "#ffd166", "#fff8e7", "#118ab2"],
+    ["#ff006e", "#8338ec", "#3a86ff", "#ffbe0b", "#fb5607"],
+    ["#590d22", "#ff8fa3", "#ffb3c1", "#fff0f3", "#800f2f"],
+]
+SWEATER_GLYPHS = ["★", "❄", "♥", "●", "▲", "✿", "♦", "☃"]
+
+def knit_sweater(message):
+    """Deterministic procedural ugly sweater SVG from a message.
+    Same message -> same sweater. Seeded hash, clashing palette,
+    stitch grid, glyph rows, blinking lights, message across chest."""
+    msg = (message or "").strip() or sweater_seed_text()
+    seed = int(hashlib.sha256(msg.encode()).hexdigest()[:12], 16)
+    rng = random.Random(seed)
+    pal = rng.choice(SWEATER_PALETTES)
+    base, cream, dark, accent, pop = pal
+    glyph = rng.choice(SWEATER_GLYPHS)
+    glyph2 = rng.choice(SWEATER_GLYPHS)
+    tilt = rng.choice([-3, -2, 2, 3])
+    # wrap message to chest lines
+    words, lines, cur = msg.split(), [], ""
+    for w in words:
+        if len(cur) + len(w) + 1 > 22 and cur:
+            lines.append(cur); cur = w
+        else:
+            cur = (cur + " " + w).strip()
+        if len(lines) >= 3:
+            break
+    if cur and len(lines) < 4:
+        lines.append(cur)
+    lines = lines[:4]
+    # stitch grid: little V stitches clipped to sweater silhouette
+    stitches = []
+    for row, y in enumerate(range(70, 330, 14)):
+        for x in range(35, 370, 14):
+            c = pal[(row + (x // 14)) % len(pal)] if rng.random() < 0.16 else None
+            if c:
+                stitches.append(
+                    f'<path d="M{x} {y} l5 7 l5 -7" fill="none" stroke="{c}" '
+                    f'stroke-width="2.4" opacity="0.85"/>')
+    # horizontal pattern bands
+    bands = []
+    band_ys = [92, 128, 238, 274, 306]
+    for i, y in enumerate(band_ys):
+        c = pal[(i + 1) % len(pal)]
+        if i % 2 == 0:
+            pts = " ".join(f"{x},{y + (8 if (x // 16) % 2 else -8)}"
+                           for x in range(100, 305, 16))
+            bands.append(f'<polyline points="{pts}" fill="none" stroke="{c}" stroke-width="5"/>')
+        else:
+            row_glyphs = "".join(
+                f'<text x="{x}" y="{y + 6}" font-size="17" fill="{c}" '
+                f'text-anchor="middle">{glyph if (x // 26) % 2 else glyph2}</text>'
+                for x in range(112, 300, 26))
+            bands.append(row_glyphs)
+    # blinking lights garland across shoulders + cuffs
+    lights = []
+    for i, x in enumerate(range(70, 340, 24)):
+        y = 66 + int(10 * abs((x - 200) / 140))
+        lights.append(f'<circle class="bulb" cx="{x}" cy="{y}" r="6" '
+                      f'fill="{pal[i % len(pal)]}" style="animation-delay:{i / 5:.1f}s"/>')
+    chest = "".join(
+        f'<text x="200" y="{168 + i * 24}" font-family="Courier New,monospace" '
+        f'font-size="16" font-weight="bold" fill="{cream}" text-anchor="middle" '
+        f'transform="rotate({tilt} 200 {168 + i * 24})">{xml_escape(line)}</text>'
+        for i, line in enumerate(lines))
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 360" role="img" aria-label="Ugly sweater knitted from notes">
+<style>.bulb{{animation:blink 1s infinite alternate}}@keyframes blink{{from{{opacity:.25}}to{{opacity:1}}}}</style>
+<rect width="400" height="360" fill="{dark}"/>
+<defs><clipPath id="sw"><path d="M150 45 L95 60 L35 150 L80 175 L105 140 L105 320 L295 320 L295 140 L320 175 L365 150 L305 60 L250 45 Q200 78 150 45 Z"/></clipPath></defs>
+<path d="M150 45 L95 60 L35 150 L80 175 L105 140 L105 320 L295 320 L295 140 L320 175 L365 150 L305 60 L250 45 Q200 78 150 45 Z" fill="{base}"/>
+<g clip-path="url(#sw)">{''.join(stitches)}{''.join(bands)}
+<rect x="105" y="300" width="190" height="20" fill="{accent}"/>
+<rect x="38" y="138" width="48" height="18" fill="{accent}" transform="rotate(38 62 147)"/>
+<rect x="314" y="138" width="48" height="18" fill="{accent}" transform="rotate(-38 338 147)"/>
+</g>
+<path d="M150 45 Q200 78 250 45 L242 34 Q200 60 158 34 Z" fill="{pop}"/>
+{''.join(lights)}
+<rect x="112" y="146" width="176" height="{26 + len(lines) * 24}" rx="10" fill="{dark}" opacity="0.72"/>
+{chest}
+<text x="200" y="346" font-family="Georgia,serif" font-size="13" fill="{cream}" text-anchor="middle">🧶 knitted by North Pole Post on a Fly Sprite · seed {seed % 100000}</text>
+</svg>"""
+    return svg, msg
+
+
+# ---------- elf duty: notes do real work on GitHub ----------
+# The differentiator: a note is not just filed, it becomes a tracked
+# GitHub issue through the connector; marking it done closes the issue.
+# The brief also cross-reads live repo state and picks ONE next stitch.
+def sync_tasks():
+    conn = github_conn()
+    if not conn:
+        return {"ok": False, "error": "GitHub connector not granted"}
+    created, skipped, errors = [], [], []
+    for n in list_notes(limit=40):
+        if n["done"] or n["kind"] not in ("task", "reminder"):
+            continue
+        if n.get("gh_issue"):
+            skipped.append(n["id"]); continue
+        title = f"🎄 [{n['kind']}] {n['text'][:80]}"
+        body = (f"Filed by **North Pole Post** (personal agent on a Fly.io Sprite) "
+                f"from its owner's notes, via the Sprites GitHub connector.\n\n"
+                f"- Note #{n['id']} · {n['kind']}" + (f" · due {n['due']}" if n["due"] else "") +
+                f"\n- Marking it done in the agent closes this issue.\n- Live agent: {PUBLIC_URL}")
+        try:
+            out = gateway_call(conn, f"repos/{CARDWALL_REPO}/issues", "POST",
+                               {"title": title, "body": body}, timeout=20)
+            if isinstance(out, dict) and out.get("number"):
+                with db() as c:
+                    c.execute("UPDATE notes SET gh_issue=? WHERE id=?", (out["number"], n["id"]))
+                    c.commit()
+                created.append({"note": n["id"], "issue": out["number"], "url": out.get("html_url")})
+            else:
+                errors.append({"note": n["id"], "error": json.dumps(out)[:200]})
+        except Exception as e:
+            errors.append({"note": n["id"], "error": str(e)[:200]})
+    return {"ok": not errors, "created": created, "already_synced": skipped, "errors": errors}
+
+def close_task_issue(note_id):
+    conn = github_conn()
+    if not conn:
+        return None
+    with db() as c:
+        row = c.execute("SELECT gh_issue FROM notes WHERE id=?", (note_id,)).fetchone()
+    if not row or not row[0]:
+        return None
+    try:
+        out = gateway_call(conn, f"repos/{CARDWALL_REPO}/issues/{row[0]}", "PATCH",
+                           {"state": "closed", "state_reason": "completed"}, timeout=15)
+        return {"issue": row[0], "state": out.get("state") if isinstance(out, dict) else None}
+    except Exception as e:
+        log("close issue failed (fail-soft):", e)
+        return {"issue": row[0], "error": str(e)[:200]}
+
+def next_stitch():
+    """Cross-read notes + live repos, pick the one next action."""
+    gh = github_profile()
+    notes = [n for n in list_notes(limit=40) if not n["done"]]
+    tasks = [n for n in notes if n["kind"] in ("task", "reminder")]
+    repos = gh.get("repos", []) if gh.get("connected") else []
+    # note keyword -> repo match wins: your own words point at the work
+    for n in tasks:
+        low = n["text"].lower()
+        for r in repos:
+            if r["name"] and r["name"].lower() in low:
+                return {"action": f"Work on {r['full_name']}: {n['text']}",
+                        "why": "your note names this repo", "repo": r["html_url"]}
+    if tasks:
+        t = tasks[0]
+        return {"action": t["text"], "why": f"oldest open {t['kind']}" + (f", due {t['due']}" if t["due"] else ""),
+                "repo": None}
+    if repos:
+        stale = min(repos, key=lambda r: r.get("updated_at") or "")
+        return {"action": f"Revive {stale['full_name']} — untouched since {(stale.get('updated_at') or '')[:10]}",
+                "why": "stalest repo, no open tasks", "repo": stale["html_url"]}
+    return {"action": "Drop me a thought and I'll file it", "why": "workshop is quiet", "repo": None}
+
+def evidence():
+    """Checkable live claims, competitor-style: hit it and verify."""
+    conn = github_conn()
+    checks = {}
+    if conn:
+        for name, path in (("GET /user", "user"), ("GET /user/repos", "user/repos?per_page=1")):
+            t0 = time.time()
+            try:
+                gateway_call(conn, path, timeout=10)
+                checks[name] = {"status": 200, "ms": int((time.time() - t0) * 1000)}
+            except Exception as e:
+                checks[name] = {"status": "error", "error": str(e)[:120]}
+    gh = github_profile()
+    wall = cardwall_issues()
+    notes = list_notes(limit=100)
+    return {"agent": "north-pole-post", "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "live": True, "connector": "github" if conn else None,
+            "connector_checks": checks,
+            "github_login": (gh.get("user") or {}).get("login"),
+            "repos_read": len(gh.get("repos", [])),
+            "notes_filed": len(notes),
+            "open_tasks": len([n for n in notes if not n["done"] and n["kind"] in ("task", "reminder")]),
+            "cardwall_issues": len(wall.get("issues", [])),
+            "next_stitch": next_stitch(),
+            "no_auth_header": "app sends no Authorization header; Fly gateway attaches credential host-side"}
+
+
 def daily_brief():
     notes = list_notes(limit=40)
     open_items = [n for n in notes if not n["done"]]
@@ -221,6 +509,11 @@ def daily_brief():
                 lines.append(f"- #{n['id']} {n['text']}{due}")
     if not open_items:
         lines.append("Nothing open. The workshop is quiet.")
+    try:
+        ns = next_stitch()
+        lines.append(f"\nNEXT STITCH: {ns['action']} ({ns['why']})")
+    except Exception as e:
+        log("next stitch skipped:", e)
     text = "\n".join(lines)
     polished, via = brain(
         "Rewrite this daily brief so it is tight, useful, and slightly festive. "
@@ -279,14 +572,24 @@ small{opacity:.8}
 </style>
 <div class=lights id=l></div>
 <h1>🎄 North Pole Post</h1>
-<p>Your personal filing elf on a Fly.io Sprite. Drop a thought — I file it, remind you, search your notes (and Box), and brief you. Keys never touch the Sprite.</p>
+<p>Your personal filing elf on a Fly.io Sprite. Drop a thought — I file it, remind you, answer from your notes, brief you, show your live GitHub through the Sprites connector, and knit your notes into a gloriously ugly sweater. Keys never touch the Sprite.</p>
+<div id=gh></div>
 <textarea id=t rows=3 placeholder="Remind me to call Sam tomorrow #family&#10;Idea: hot chocolate machine for the workshop&#10;What did I say about the gift list?"></textarea>
 <p>
   <button onclick=send()>Post it 📬</button>
   <button onclick=brief()>Daily brief</button>
   <button onclick=loadNotes()>Show notes</button>
   <button onclick=conns()>Connectors</button>
+  <button onclick=knit()>🧶 Knit my notes into a sweater</button>
+  <button onclick=publish()>📌 Publish sweater to GitHub cardwall</button>
+  <button onclick=syncTasks()>✅ Sync tasks to GitHub issues</button>
+  <button onclick=voiceIn()>🎤 Speak a note</button>
+  <button onclick=voiceBrief()>🔊 Hear the brief</button>
+  <button onclick=evidence()>🔎 Live evidence</button>
 </p>
+<div id=stitch></div>
+<div id=sweater></div>
+<div id=cardwall></div>
 <div id=out></div>
 <div id=notes></div>
 <script>
@@ -314,6 +617,7 @@ async function loadNotes(){
       '<div class="note'+(n.done?' done':'')+'"><b>#'+n.id+'</b> '+esc(n.text)+
       '<div class=meta>'+esc(n.kind)+(n.due?' · due '+esc(n.due):'')+
       (n.tags?' · #'+esc(n.tags.replace(/,/g,' #')):'')+
+      (n.gh_issue?' · <a href="https://github.com/dadonnum1/north-pole-post/issues/'+n.gh_issue+'">issue #'+n.gh_issue+'</a>':'')+
       (n.done?'':' · <a href="#" onclick="doneNote('+n.id+');return false">done</a>')+
       '</div></div>').join('')||'<div class=card>No notes yet.</div>';
   }catch(e){show('Error: '+e)}
@@ -326,7 +630,68 @@ async function conns(){
   try{const r=await j('/api/connectors'); show(JSON.stringify(r,null,2))}
   catch(e){show('Error: '+e)}
 }
-loadNotes();
+async function loadGithub(){
+  try{
+    const r=await j('/api/github');
+    if(!r.connected){gh.innerHTML='<div class=card>GitHub connector: not connected ('+esc(r.error||'')+')</div>';return}
+    const u=r.user;
+    gh.innerHTML='<div class=card><img src="'+esc(u.avatar_url)+'" width=44 height=44 style="border-radius:50%;vertical-align:middle"> '+
+      '<b>@'+esc(u.login)+'</b> · '+u.public_repos+' public repos · '+u.followers+' followers · ★ '+r.total_stars+
+      '<div class=meta>live via Sprites GitHub connector — no key on this Sprite</div>'+
+      (r.repos||[]).slice(0,6).map(x=>'<div>★ '+x.stars+' <a href="'+esc(x.html_url)+'">'+esc(x.full_name)+'</a>'+(x.language?' · '+esc(x.language):'')+'</div>').join('')+'</div>';
+  }catch(e){gh.innerHTML='<div class=card>GitHub: '+esc(e)+'</div>'}
+}
+async function knit(){
+  sweater.innerHTML='<div class=card>Knitting…</div>';
+  try{
+    const v=t.value.trim();
+    const r=await j('/api/sweater',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
+    sweater.innerHTML='<div class=card>'+r.svg+'<div class=meta>seeded from: '+esc(r.seed_text)+'</div></div>';
+  }catch(e){sweater.innerHTML='<div class=card>Error: '+esc(e)+'</div>'}
+}
+async function publish(){
+  show('Publishing to the cardwall…');
+  try{
+    const v=t.value.trim();
+    const r=await j('/api/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
+    if(r.ok){show('📌 On the cardwall: '+r.issue.html_url)}else{show('Publish failed: '+r.error)}
+    loadCardwall();
+  }catch(e){show('Error: '+e)}
+}
+async function loadCardwall(){
+  try{
+    const r=await j('/api/cardwall');
+    if(r.issues&&r.issues.length){
+      cardwall.innerHTML='<div class=card><b>🧶 Sweater cardwall</b> ('+esc(r.repo)+')'+
+        r.issues.slice(0,6).map(i=>'<div>#'+i.number+' <a href="'+esc(i.html_url)+'">'+esc(i.title)+'</a></div>').join('')+'</div>';
+    }
+  }catch(e){}
+}
+async function syncTasks(){
+  show('Syncing tasks to GitHub issues…');
+  try{const r=await j('/api/sync-tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    show(r.ok?('✅ Synced. Created '+r.created.length+' issue(s)'+(r.created.length?': '+r.created.map(c=>c.url).join(' '):'')+', already synced '+r.already_synced.length):('Sync errors: '+JSON.stringify(r.errors)));
+    loadNotes(); loadCardwall();
+  }catch(e){show('Error: '+e)}
+}
+async function evidence(){
+  try{const r=await j('/api/evidence'); show(JSON.stringify(r,null,2));
+    if(r.next_stitch) stitch.innerHTML='<div class=card>🧵 <b>Next stitch:</b> '+esc(r.next_stitch.action)+' <span class=meta>('+esc(r.next_stitch.why)+')</span></div>';
+  }catch(e){show('Error: '+e)}
+}
+function voiceIn(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){show('Voice input not supported in this browser — type it instead.');return}
+  const rec=new SR(); rec.lang='en-US'; show('🎤 Listening…');
+  rec.onresult=e=>{t.value=e.results[0][0].transcript; send()};
+  rec.onerror=e=>show('Voice error: '+e.error); rec.start();
+}
+async function voiceBrief(){
+  try{const r=await j('/api/brief'); show(r.brief);
+    const u=new SpeechSynthesisUtterance(r.brief.replace(/[#*]/g,'')); u.rate=1.02; speechSynthesis.speak(u);
+  }catch(e){show('Error: '+e)}
+}
+loadNotes(); loadGithub(); loadCardwall(); evidence();
 </script>
 """
 
@@ -365,6 +730,20 @@ class H(BaseHTTPRequestHandler):
                                  for c in data.get("connections", [])],
                 "available": [a.get("provider") or a.get("name")
                               for a in data.get("available", [])]})
+        elif u.path == "/api/github":
+            self.send_json(github_profile())
+        elif u.path == "/api/evidence":
+            self.send_json(evidence())
+        elif u.path == "/api/cardwall":
+            self.send_json(cardwall_issues())
+        elif u.path == "/sweater.svg":
+            svg, _msg = knit_sweater(q.get("msg", [""])[0])
+            body = svg.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif u.path == "/api/box/search":
             self.send_json({"box": box_search(q.get("q", [""])[0])})
         else:
@@ -385,11 +764,19 @@ class H(BaseHTTPRequestHandler):
             nid, kind, due = add_note(text)
             reply = f"Filed as {kind} #{nid}" + (f", due {due}" if due else "") + ". 🎁"
             self.send_json({"id": nid, "kind": kind, "due": due, "reply": reply})
+        elif u.path == "/api/sweater":
+            svg, msg = knit_sweater(payload.get("text") or "")
+            self.send_json({"svg": svg, "seed_text": msg})
+        elif u.path == "/api/sync-tasks":
+            self.send_json(sync_tasks())
+        elif u.path == "/api/publish":
+            self.send_json(publish_cardwall(payload.get("text") or ""))
         elif u.path == "/api/done":
             with db() as c:
                 c.execute("UPDATE notes SET done=1 WHERE id=?", (payload.get("id"),))
                 c.commit()
-            self.send_json({"ok": True})
+            closed = close_task_issue(payload.get("id"))
+            self.send_json({"ok": True, "github": closed})
         else:
             self.send_json({"error": "not found"}, 404)
 
