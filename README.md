@@ -93,3 +93,38 @@ no-Authorization-header property.
 Still connector-dependent / not connected: OpenRouter brain + embeddings,
 Pinecone semantic recall, Box search. Code is fail-soft for all three;
 briefs and answers run on local rules until one is granted.
+
+## Pass 3 extras (Dec 28, 2026)
+
+- **Scheduled elf check-in** — a Sprites automation (cron 9:00 AM
+  America/New_York, wakes the Sprite) runs `POST /api/checkin`: syncs
+  tasks to GitHub issues and posts the daily brief + sweater as a GitHub
+  issue, deduped per day. The agent works while its owner sleeps.
+- **Public status page** — `/status` + `/api/status`: uptime, feature
+  list, live evidence. Every claim fetched live.
+- **Sweater from your GitHub** — `GET /api/sweater-github` knits your
+  live profile (login, repos, stars) into the sweater.
+- **Multi-connector brain** — briefs/answers automatically use any
+  granted model connector (OpenRouter/OpenAI/Gemini/Ollama/Meta/Mistral/
+  Claude/Anthropic…), OpenAI-compatible or Anthropic Messages shape.
+  Honest note: managed OpenRouter requires prepaid credits, so the free
+  floor is local rules until a model connector is granted.
+- Guest safety: note text capped at 500 chars.
+
+```mermaid
+flowchart LR
+  U[You: note / voice] --> A[North Pole Post on Sprite]
+  A --> DB[(SQLite on Sprite disk)]
+  A -->|no Authorization header| G[Sprites connector gateway]
+  G -->|credential attached host-side| GH[GitHub: issues, cardwall, profile]
+  G -.->|if granted| M[Model connector brain]
+  C[Sprites automation cron 9am ET] -->|wakes Sprite, POST /api/checkin| A
+```
+- **Pictures** — `/card.svg` 1200×630 animated brief share card;
+  `/sweater.svg` and `/api/sweater-github` sweater pictures.
+- **Little video** — `/video` page + `/demo.mp4` (18s, generated scenes;
+  voiceover TTS was proxy-blocked, so soft bell tone + captions on screen).
+- **Call the elf** — browser voice call in the UI (speech recognition +
+  spoken answers, loop until hang up). Honest limit: a real outbound
+  phone call needs a Twilio account + phone number (or Deepgram/
+  ElevenLabs voice agent account) — not connected, not faked.
