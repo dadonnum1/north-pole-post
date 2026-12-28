@@ -4,8 +4,14 @@ A personal agent that lives on a Fly.io Sprite, built during Fly.io
 Hack-mas 2026 (Dec 26, 2026 – Jan 1, 2027).
 
 Drop it a thought — a task, a reminder, an idea, a question. It files it,
-remembers it on its Sprite disk, answers from your notes, and gives you a
-daily brief. Gloriously tacky sweater UI included.
+remembers it on its Sprite disk, answers from your notes, gives you a
+daily brief, shows your live GitHub profile/repos, knits your notes into
+a gloriously ugly procedural sweater, publishes that sweater + brief
+to a GitHub issue cardwall, and does real work: your tasks become
+tracked GitHub issues and close when you mark them done. Voice in/out
+in the browser. All through Sprites connectors.
+
+Live: https://north-pole-post-cajy7.sprites.app
 
 ## Why Sprites + connectors
 
@@ -20,6 +26,10 @@ Connector discovery is automatic: `GET <gateway>/list`
 Fly's connector docs, Dec 28, 2026). Each connection returns a
 `gateway_base_url`; calls go there with no `Authorization` header.
 
+- **GitHub connector** (the live one, authorized Dec 28, 2026) — profile,
+  repos and stars on the home page (`/api/github`), sweater cardwall
+  publish + read-back (`/api/publish`, `/api/cardwall`) as GitHub issues
+  on this repo. No `Authorization` header ever leaves the Sprite.
 - **OpenRouter connector** — the brain: polishes briefs, answers questions
   from your notes, and embeds notes for semantic recall. Managed connector
   (one click, no key) or bring your own key. Falls back to local rules if
@@ -56,6 +66,15 @@ next to `app.py` on the Sprite's disk.
 - `POST /api/done {"id": 1}`
 - `GET /api/connectors` — connectors this Sprite can use
 - `GET /api/box/search?q=invoice` — Box search through the connector
+- `GET /api/github` — live GitHub profile + repos via connector
+- `POST /api/sweater {"text": "..."}` — knit a deterministic ugly sweater SVG (empty text = knit latest notes)
+- `GET /sweater.svg?msg=...` — the sweater as a standalone image
+- `POST /api/publish {"text": "..."}` — publish sweater + brief as a GitHub issue via connector
+- `GET /api/cardwall` — read the sweater cardwall issues back
+- `POST /api/sync-tasks` — elf duty: open tasks/reminders become tracked GitHub issues via connector (deduped); marking a note done closes its issue
+- `GET /api/evidence` — checkable live claims: connector endpoint checks with timings, counts, next stitch
+- Voice in/out in the UI via browser Web Speech (no key, no connector needed)
+- Daily brief ends with NEXT STITCH: one next action cross-read from your notes + live repo state
 - `GET /health`
 
 ## Verified vs connector-dependent (honest status, Dec 28, 2026)
@@ -66,7 +85,11 @@ brief, notes list, mark-done, connectors endpoint (empty off-Sprite),
 Box search returning null without a connector, and a slow-connector
 simulation proving posting caps at ~6s and the note still saves.
 
-Connector-dependent, not yet proven on a live Sprite: OpenRouter brain +
-embeddings, Pinecone semantic recall, Box search. These need a Sprite
-with the connector granted (deny-by-default policy) and will be verified
-at deploy time via `/api/connectors` and a live question.
+Verified on the live Sprite Dec 28, 2026: GitHub connector profile/repos,
+sweater generation, cardwall publish + read-back (see repo issues).
+Mock-gateway tests also cover every GitHub path locally, including the
+no-Authorization-header property.
+
+Still connector-dependent / not connected: OpenRouter brain + embeddings,
+Pinecone semantic recall, Box search. Code is fail-soft for all three;
+briefs and answers run on local rules until one is granted.
