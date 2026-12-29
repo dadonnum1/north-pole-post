@@ -775,6 +775,144 @@ def game_page(payload):
             "<h1>♟️ Game theory decision elf</h1>" + body +
             "<p><a href='/#game_card'>← Back to North Pole Post</a></p>")
 
+# ---------- world events agent ----------
+# Public feeds, no keys, fail-soft, own-branded. Sources cited as text
+# links only — no third-party embeds/branding. Cached 5 min.
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from html import escape as html_escape
+_WORLD_CACHE = {"ts": 0, "data": None}
+
+def _fetch(url, timeout=8, cap=2_000_000):
+    req = urllib.request.Request(url, headers={"User-Agent": "NorthPolePost-WorldElf/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(cap)
+
+def _rss(url, source, limit=8):
+    try:
+        root = ET.fromstring(_fetch(url))
+        items = []
+        for it in root.iter("item"):
+            t = (it.findtext("title") or "").strip()
+            if not t: continue
+            items.append({"title": t, "link": (it.findtext("link") or "").strip(),
+                          "published": (it.findtext("pubDate") or "").strip(),
+                          "source": source})
+            if len(items) >= limit: break
+        return items
+    except Exception as e:
+        log("world rss", source, "failed:", e); return []
+
+def _quakes():
+    try:
+        d = json.loads(_fetch("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson"))
+        out = []
+        for f in d.get("features", [])[:8]:
+            p = f.get("properties", {})
+            out.append({"title": f"M{p.get('mag')} — {p.get('place')}",
+                        "link": p.get("url", ""), "source": "USGS",
+                        "published": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((p.get("time") or 0)/1000))})
+        return out
+    except Exception as e:
+        log("world quakes failed:", e); return []
+
+def _cyber():
+    try:
+        d = json.loads(_fetch("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", 15, cap=8_000_000))
+        vulns = sorted(d.get("vulnerabilities", []), key=lambda v: v.get("dateAdded", ""), reverse=True)[:8]
+        return [{"title": f"{v.get('cveID')} — {v.get('vendorProject')} {v.get('product')}: {v.get('vulnerabilityName')}",
+                 "link": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+                 "source": "CISA KEV", "published": v.get("dateAdded", "")} for v in vulns]
+    except Exception as e:
+        log("world cyber failed:", e); return []
+
+def _markets():
+    try:
+        d = json.loads(_fetch("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true"))
+        names = {"bitcoin": "BTC", "ethereum": "ETH", "solana": "SOL"}
+        return [{"title": f"{names[k]} ${v['usd']:,.2f} ({v.get('usd_24h_change',0):+.2f}% 24h)",
+                 "link": "", "source": "CoinGecko", "published": ""} for k, v in d.items() if k in names]
+    except Exception as e:
+        log("world markets failed:", e); return []
+
+def game_read(title):
+    t = title.lower()
+    rules = [
+        (r"war|strike|missile|troops|invasion|ceasefire|sanction", "States/armies", "Deterrence game: each side prices the other's next move; threats buy concessions, executed threats cost both."),
+        (r"election|vote|president|minister|parliament|senate|congress", "Candidates + voters", "Coalition game: blocs, not individuals, set the outcome; watch who the third player joins."),
+        (r"tariff|trade|export|import|oil|gas|energy", "Governments + markets", "Bargaining between floors: outside options (other suppliers/buyers) price every deal."),
+        (r"cve|vulnerab|hack|breach|ransomware|exploit|cyber", "Attackers vs defenders", "Hide-and-seek with a bluff quota: patching speed vs exploit speed; concealment is defense."),
+        (r"bitcoin|ethereum|solana|\bbtc\b|\beth\b|\bsol\b|crypto|stock|market|shares|inflation|rate", "Buyers vs sellers", "Information game: price is where floors meet; predictable flow gets exploited, size for survival."),
+        (r"earthquake|quake|storm|flood|hurricane|wildfire|volcano", "Nature vs everyone", "Nature is not strategic — no bluffing it. Guaranteed floor = preparation; above it is luck."),
+        (r"ai |artificial intelligence|model|chip|semiconductor", "Labs + regulators", "Race game: first-mover advantage vs coalition of followers; standards are the prize."),
+    ]
+    for pat, players, read in rules:
+        if re.search(pat, t):
+            return {"players": players, "read": read}
+    return {"players": "Named actors + audience", "read": "Name the players and their outside options first; the headline is a move, not the game."}
+
+def world_events(force=False):
+    now = time.time()
+    if not force and _WORLD_CACHE["data"] and now - _WORLD_CACHE["ts"] < 300:
+        return _WORLD_CACHE["data"]
+    jobs = {
+        "world_news": lambda: _rss("https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World"),
+        "tech": lambda: _rss("https://feeds.bbci.co.uk/news/technology/rss.xml", "BBC Tech", 6),
+        "earthquakes": _quakes,
+        "cyber_threats": _cyber,
+        "markets": _markets,
+    }
+    sections = {}
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        futs = {k: ex.submit(fn) for k, fn in jobs.items()}
+        for k, f in futs.items():
+            try: sections[k] = f.result(timeout=20)
+            except Exception as e:
+                log("world section", k, "failed:", e); sections[k] = []
+    for items in sections.values():
+        for it in items:
+            it["game"] = game_read(it["title"])
+    top = (sections["world_news"][:3] + sections["cyber_threats"][:2] +
+           sections["earthquakes"][:2] + sections["markets"][:1])
+    brief = "🌍 World elf brief " + time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now)) + "\n" + \
+        "\n".join(f"• [{i['source']}] {i['title']} — {i['game']['read']}" for i in top)
+    data = {"ok": True, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+            "sections": sections, "brief": brief,
+            "sources": ["BBC RSS", "USGS GeoJSON", "CISA KEV", "CoinGecko"],
+            "note": "Public feeds, no keys, fail-soft per section; headlines link to source."}
+    if any(sections.values()):
+        _WORLD_CACHE.update(ts=now, data=data)
+    return data
+
+def world_page():
+    d = world_events()
+    e = html_escape
+    labels = {"world_news": "🌍 World news", "tech": "🤖 Tech & AI", "earthquakes": "🌋 Earthquakes M4.5+ (24h)",
+              "cyber_threats": "🛡️ Cyber threats — actively exploited", "markets": "📈 Markets"}
+    cards = []
+    for key, label in labels.items():
+        items = d["sections"].get(key, [])
+        rows = "".join(
+            f"<li>{('<a href='+chr(34)+e(i['link'])+chr(34)+'>'+e(i['title'])+'</a>') if i.get('link') else e(i['title'])}"
+            f"<div class=meta>{e(i['source'])} {e(i.get('published',''))}</div>"
+            f"<div class=game>♟️ <b>{e(i['game']['players'])}</b> — {e(i['game']['read'])}</div></li>"
+            for i in items) or "<li>Feed unavailable right now (fail-soft).</li>"
+        cards.append(f"<div class=card><h2>{label}</h2><ul>{rows}</ul></div>")
+    return ("<!doctype html><meta charset=utf-8><title>World elf — North Pole Post</title>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<style>body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding:16px 20px 40px}"
+            ".card{background:#fff8e7;color:#17301f;border-radius:14px;padding:14px 16px;margin:12px 0}"
+            "a{color:#b3122e}.meta{font-size:13px;opacity:.75}.game{font-size:15px;margin:4px 0 10px}"
+            "li{margin:10px 0}pre{white-space:pre-wrap}</style>"
+            "<h1>🌍 World elf — crazy stuff happening now</h1>"
+            f"<p>Live public feeds fetched {e(d['fetched_at'])} · sources: {e(', '.join(d['sources']))} · "
+            "<a style='color:#ffd166' href='/'>← North Pole Post</a> · <a style='color:#ffd166' href='/api/world'>raw JSON</a></p>"
+            f"<div class=card><h2>🧝 Elf brief</h2><pre>{e(d['brief'])}</pre></div>"
+            + "".join(cards) +
+            "<p>Every headline gets a game-theory read: who the players are, what game they're in. "
+            "Theory of Games and Economic Behavior, applied to the news.</p>")
+
+
 # ---------- pass 3 extras ----------
 def status():
     ev = evidence()
@@ -785,7 +923,7 @@ def status():
                          "cardwall publish/read-back", "voice in/out (browser)",
                          "scheduled elf check-in (Sprites automation)",
                          "multi-connector brain (lights up if a model connector is granted)", "picture card /card.svg", "little video /video + /demo.mp4", "browser voice call to the elf (real phone call needs Twilio account+number, not faked)",
-                         "/api/evidence checkable claims", "game theory decision elf /api/game (maximin floor, coalition/dummy/bluff/outside-option checks)"],
+                         "/api/evidence checkable claims", "game theory decision elf /api/game (maximin floor, coalition/dummy/bluff/outside-option checks)", "world elf /world + /api/world (live BBC/USGS/CISA/CoinGecko public feeds, game-theory read per headline)"],
             "evidence": ev}
 
 def elf_checkin():
@@ -909,6 +1047,7 @@ button:disabled{opacity:.6}
   <button onclick=checkin()>🎄 Elf check-in now</button>
   <a href="/status"><button type=button>📟 Status page</button></a>
   <button onclick="document.getElementById('game_card').scrollIntoView({behavior:'smooth'})">♟️ Game theory elf</button>
+  <a href="/world"><button type=button>🌍 World elf — live crazy stuff</button></a>
 </p>
 <div class=card id=game_card><b>♟️ Game theory decision elf</b> — name the game, guarantee the floor.
 <form method=GET action=/game>
@@ -1152,6 +1291,13 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         elif u.path == "/api/game":
             self.send_json(game_elf({k: q[k][0] for k in q}))
+        elif u.path == "/world":
+            body = world_page().encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        elif u.path == "/api/world":
+            self.send_json(world_events(force=q.get("force",[""])[0]=="1"))
         elif u.path == "/api/box/search":
             self.send_json({"box": box_search(q.get("q", [""])[0])})
         else:
