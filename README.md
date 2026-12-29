@@ -13,10 +13,11 @@ in the browser. All through Sprites connectors.
 
 Live: https://north-pole-post-cajy7.sprites.app
 
-Ask the elf is the first card on the home page (autofocused): ask about
-open tasks, the next stitch, or a place/topic and it pulls that news
-specifically. The home page server-renders your next stitch + latest
-filed notes before any JavaScript runs.
+The News elf card says: "Before I get on Santa's sleigh I check what's
+coming my way." Continent buttons (Asia / North America / Europe /
+Africa / South America / Oceania / Middle East) pull that region's
+latest headlines. No typing box. The home page server-renders your
+next stitch + latest filed notes before any JavaScript runs.
 
 ## Why Sprites + connectors
 
@@ -148,7 +149,7 @@ Not a niche tool: a live world-events agent for anyone.
   no third-party embeds)
 - Elf brief of top items across sections
 
-## Watch elf + Santa mood + Ask intents (Dec 29, 2026)
+## Watch elf + Santa mood + continent news (Dec 29, 2026)
 
 Real need, no fluff: tell the elf what to watch, it tells you what
 changed — you never re-read the same feed twice.
@@ -163,8 +164,8 @@ changed — you never re-read the same feed twice.
 - **9 AM check-in includes watch changes** — the daily brief (and
   therefore the scheduled check-in issue) carries a
   "👁️ WATCH ELF — what changed" section per watch.
-- **Ask integrates**: "watch China", "what changed?", "my watches",
-  "stop watching Bitcoin" all work in Ask the elf.
+- **No ask typing box**: removed Dec 29 — continent buttons are the
+  news UI. The `/ask` backend remains unlinked for continent links.
 - **Santa mood globe** — home + `/world`: server-rendered SVG Santa
   holding a globe, face follows live headline sentiment. Mood is
   counted, not claimed: good-news words − bad-news words in live
@@ -172,11 +173,8 @@ changed — you never re-read the same feed twice.
   ± market direction. Counts and formula shown next to Santa.
   Simple keyword count, labeled as such — check the headlines.
   `/api/world` includes the `santa` object with raw counts.
-- **Ask intents give real answers**: "What time is it in China?"
-  (timezone map, 70+ countries/cities, zoneinfo), "Bitcoin price"
-  (live CoinGecko BTC/ETH/SOL), open tasks, topic news. Saved Q&A
-  notes are excluded from notes answers (no more note dumps). If it
-  can't answer, it says so plainly and lists what it can do.
+- **Continent news**: each button pulls that region's headlines
+  specifically (Google News RSS search, Bing fallback).
 - **Continent buttons** — Asia / North America / Europe / Africa /
-  South America / Oceania / Middle East on home, Ask, and World
+  South America / Oceania / Middle East on home, continent, and World
   pages; each pulls that region's latest headlines specifically.
