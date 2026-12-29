@@ -739,6 +739,41 @@ def game_elf(payload=None):
             "verdict": plain, "next_moves": moves, "example_numbers": example_numbers, "ask": ask, "floor_price": floor_price, "text": text,
             "source": "Theory of Games and Economic Behavior (von Neumann & Morgenstern)"}
 
+def game_page(payload):
+    """Server-rendered result page. No JS in the path — plain form GET."""
+    r = game_elf(payload)
+    e = lambda x: xml_escape(str(x), {'"': "&quot;"})
+    if not r.get("ok"):
+        body = (f"<div class=card><b>♟️ Game theory elf</b><p>{e(r.get('error','error'))}</p>"
+                "<p>Try payoffs like 90,20; 50,40</p></div>")
+    else:
+        rows = "".join(
+            "<tr><th>" + e(r["your_moves"][i]) + "</th>" +
+            "".join(f"<td>{x:g}</td>" for x in row) + "</tr>"
+            for i, row in enumerate(r["payoffs"]))
+        head = "".join(f"<th>{e(m)}</th>" for m in r["their_moves"])
+        moves = "".join(f"<li>{e(m)}</li>" for m in r["next_moves"])
+        checks = "".join(f"<li><b>{e(c['check'])}:</b> {e(c['result'])}</li>" for c in r["checks"])
+        body = (f"<div class=card><b>♟️ {e(r['situation'])}</b>"
+                f"<p style='font-size:18px'>{e(r['verdict'])}</p>"
+                f"<b>DO THIS NEXT:</b><ol>{moves}</ol>"
+                f"<b>Payoff matrix (your payoff"
+                + (", EXAMPLE numbers" if r.get("example_numbers") else "")
+                + f"):</b><table border=1 cellpadding=8 cellspacing=0>"
+                f"<tr><th></th>{head}</tr>{rows}</table>"
+                f"<p>Guaranteed floor: <b>{r['guaranteed_floor']:g}</b> via {e(r['floor_move'])}"
+                f" · Opponent cap: {r['opponent_cap']:g} via {e(r['cap_move'])}"
+                + (" · Saddle point" if r["saddle_point"] else "") + "</p>"
+                f"<b>Checks:</b><ul>{checks}</ul>"
+                f"<p class=meta>{e(r['source'])}</p></div>")
+    return ("<!doctype html><meta charset=utf-8><title>Game theory elf — North Pole Post</title>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<style>body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding:16px 20px 40px}"
+            ".card{background:#fff8e7;color:#17301f;border-radius:14px;padding:14px 16px;margin:12px 0}"
+            "a{color:#ffd166;font-size:18px}.meta{font-size:13px;opacity:.8}li{margin:8px 0}</style>"
+            "<h1>♟️ Game theory decision elf</h1>" + body +
+            "<p><a href='/#game_card'>← Back to North Pole Post</a></p>")
+
 # ---------- pass 3 extras ----------
 def status():
     ev = evidence()
@@ -875,18 +910,19 @@ button:disabled{opacity:.6}
   <button onclick="document.getElementById('game_card').scrollIntoView({behavior:'smooth'})">♟️ Game theory elf</button>
 </p>
 <div class=card id=game_card><b>♟️ Game theory decision elf</b> — name the game, guarantee the floor.
-<label for=g_situation>Situation</label><input id=g_situation placeholder="Sell the domain name">
-<label for=g_players>Players</label><input id=g_players placeholder="You, Buyer">
-<label for=g_your>Your moves</label><input id=g_your placeholder="Hold price, Discount">
-<label for=g_their>Their moves</label><input id=g_their placeholder="Buy now, Wait">
-<label for=g_ask>Your ask price $ (optional, real number)</label><input id=g_ask inputmode=decimal placeholder="e.g. 32999">
-<label for=g_floorprice>Your walk-away floor $ (optional, never shown to buyer)</label><input id=g_floorprice inputmode=decimal placeholder="e.g. 10000">
-<label for=g_pay>Payoffs (optional — blank uses EXAMPLE numbers)</label><input id=g_pay placeholder="90,20; 50,40">
-<label for=g_out>Outside option / walk-away</label><input id=g_out placeholder="second buyer / hold the name">
-<label for=g_unique>Your unique asset</label><input id=g_unique placeholder="exact-match name + ready close">
-<label for=g_conceal>Conceal (bluff quota)</label><input id=g_conceal placeholder="floor price and deadline">
-<button id=game_btn onclick=gameElf()>♟️ Name the game + find my floor</button>
-<div id=game_result role=status></div>
+<form method=GET action=/game>
+<label for=g_situation>Situation</label><input id=g_situation name=situation placeholder="Sell the domain name">
+<label for=g_players>Players</label><input id=g_players name=players placeholder="You, Buyer">
+<label for=g_your>Your moves</label><input id=g_your name=your_moves placeholder="Hold price, Discount">
+<label for=g_their>Their moves</label><input id=g_their name=their_moves placeholder="Buy now, Wait">
+<label for=g_ask>Your ask price $ (optional, real number)</label><input id=g_ask name=ask inputmode=decimal placeholder="e.g. 32999">
+<label for=g_floorprice>Your walk-away floor $ (optional, never shown to buyer)</label><input id=g_floorprice name=floor_price inputmode=decimal placeholder="e.g. 10000">
+<label for=g_pay>Payoffs (optional — blank uses EXAMPLE numbers)</label><input id=g_pay name=payoffs placeholder="90,20; 50,40">
+<label for=g_out>Outside option / walk-away</label><input id=g_out name=outside_option placeholder="second buyer / hold the name">
+<label for=g_unique>Your unique asset</label><input id=g_unique name=unique_asset placeholder="exact-match name + ready close">
+<label for=g_conceal>Conceal (bluff quota)</label><input id=g_conceal name=conceal placeholder="floor price and deadline">
+<button type=submit>♟️ Name the game + find my floor</button>
+</form>
 <div class=meta>Payoffs = your payoff per cell, rows = your moves, columns = their moves. Bluff = concealment at quota, never false facts.</div></div>
 <div id=stitch></div>
 <div id=sweater></div>
@@ -1108,6 +1144,11 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             else:
                 self.send_json({"error": "demo.mp4 not generated yet"}, 404)
+        elif u.path == "/game":
+            body = game_page({k: q[k][0] for k in q}).encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         elif u.path == "/api/game":
             self.send_json(game_elf({k: q[k][0] for k in q}))
         elif u.path == "/api/box/search":
