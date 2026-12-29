@@ -3,13 +3,14 @@
 A personal agent that lives on a Fly.io Sprite, built during Fly.io
 Hack-mas 2026 (Dec 26, 2026 – Jan 1, 2027).
 
-Drop it a thought — a task, a reminder, an idea, a question. It files it,
-remembers it on its Sprite disk, answers from your notes, gives you a
+Tap a button — a preset note, a continent, a watch topic. It files it,
+remembers it on its Sprite disk, gives you a
 daily brief, shows GitHub connector proof (agent repo only), knits your notes into
 a gloriously ugly procedural sweater, publishes that sweater + brief
 to a GitHub issue cardwall, and does real work: your tasks become
-tracked GitHub issues and close when you mark them done. Voice in/out
-in the browser. All through Sprites connectors.
+tracked GitHub issues and close when you mark them done. All through
+Sprites connectors. **No free-text boxes anywhere** — buttons only,
+every button a known path the elf can actually handle.
 
 Live: https://north-pole-post-cajy7.sprites.app
 
@@ -154,8 +155,9 @@ Not a niche tool: a live world-events agent for anyone.
 Real need, no fluff: tell the elf what to watch, it tells you what
 changed — you never re-read the same feed twice.
 
-- **Watch elf** — `/watch` (server-side forms, no JS): add a topic
-  (China, Bitcoin, a CVE, a company), stored in SQLite on the Sprite
+- **Watch elf** — `/watch` (server-side forms, no JS): tap a preset
+  topic button (China / Bitcoin / Cyber threats / Earthquakes / AI —
+  preset-only, enforced server-side, no typing box), stored in SQLite on the Sprite
   disk. First check sets a baseline of seen headlines; every later
   check diffs against everything seen and surfaces only NEW
   headlines, marked 🆕. `/api/watch`, `/api/watch?check=1`,
@@ -164,8 +166,10 @@ changed — you never re-read the same feed twice.
 - **9 AM check-in includes watch changes** — the daily brief (and
   therefore the scheduled check-in issue) carries a
   "👁️ WATCH ELF — what changed" section per watch.
-- **No ask typing box**: removed Dec 29 — continent buttons are the
-  news UI. The `/ask` backend remains unlinked for continent links.
+- **No typing boxes at all** (Dec 29): ask box, watch box, and notes
+  textarea all removed. Continent buttons are the news UI, preset
+  buttons file notes, preset buttons start watches, "What changed?"
+  checks them. The `/ask` backend remains unlinked for continent links.
 - **Santa mood globe** — home + `/world`: server-rendered SVG Santa
   holding a globe, face follows live headline sentiment. Mood is
   counted, not claimed: good-news words − bad-news words in live
