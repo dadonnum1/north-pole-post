@@ -10,7 +10,9 @@ a gloriously ugly procedural sweater, publishes that sweater + brief
 to a GitHub issue cardwall, and does real work: your tasks become
 tracked GitHub issues and close when you mark them done. All through
 Sprites connectors. **No free-text boxes anywhere** — buttons only,
-every button a known path the elf can actually handle.
+every button a known path the elf can actually handle. Every tap shows
+a visible "⏳ Working…" state immediately, and the result scrolls
+into view when it lands — no button ever looks dead.
 
 Live: https://north-pole-post-cajy7.sprites.app
 
