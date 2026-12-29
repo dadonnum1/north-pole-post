@@ -128,3 +128,21 @@ flowchart LR
   spoken answers, loop until hang up). Honest limit: a real outbound
   phone call needs a Twilio account + phone number (or Deepgram/
   ElevenLabs voice agent account) — not connected, not faked.
+
+## Game theory decision elf (Dec 28, 2026)
+
+Book learning applied to the agent: *Theory of Games and Economic
+Behavior* (von Neumann & Morgenstern) as a working decision tool.
+
+- `GET /api/game` — worked example (domain sale) with full checks
+- `POST /api/game` — `{"situation", "players", "your_moves",
+  "their_moves", "payoffs": "90,20; 50,40", "outside_option",
+  "unique_asset", "conceal"}` — payoffs are your payoff per cell,
+  rows = your moves, columns = their moves
+- Returns: guaranteed floor (maximin) + floor move, opponent cap
+  (minimax), saddle point, exact 2×2 mixed-strategy dosage when no
+  saddle exists, and formatted checks — name the game, third-player /
+  coalition, dummy check, bluff quota (concealment, never false
+  facts), outside option — plus a plain verdict
+- UI panel on the home page with editable fields; stdlib only,
+  fail-soft on bad payoff grids (returns a friendly example)
