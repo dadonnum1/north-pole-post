@@ -134,28 +134,6 @@ flowchart LR
   phone call needs a Twilio account + phone number (or Deepgram/
   ElevenLabs voice agent account) — not connected, not faked.
 
-## Game theory decision elf (Dec 28, 2026)
-
-Book learning applied to the agent: *Theory of Games and Economic
-Behavior* (von Neumann & Morgenstern) as a working decision tool.
-
-- `GET /api/game` — worked example (domain sale) with full checks
-- `POST /api/game` — `{"situation", "players", "your_moves",
-  "their_moves", "payoffs": "90,20; 50,40", "outside_option",
-  "unique_asset", "conceal"}` — payoffs are your payoff per cell,
-  rows = your moves, columns = their moves
-- Returns: guaranteed floor (maximin) + floor move, opponent cap
-  (minimax), saddle point, exact 2×2 mixed-strategy dosage when no
-  saddle exists, and formatted checks — name the game, third-player /
-  coalition, dummy check, bluff quota (concealment, never false
-  facts), outside option — plus a plain verdict
-- UI panel on the home page is a plain server-side form
-  (`GET /game`, no JavaScript in the path): submit renders a result
-  page with plain verdict, 3 next moves, payoff matrix, and checks.
-  Optional real `ask` / `floor_price` inputs price the hold/discount
-  rule; blank payoffs are labeled EXAMPLE numbers. Stdlib only,
-  fail-soft on bad payoff grids
-
 ## World elf — live crazy stuff (Dec 29, 2026)
 
 Not a niche tool: a live world-events agent for anyone.
@@ -168,7 +146,4 @@ Not a niche tool: a live world-events agent for anyone.
   Vulnerabilities, CoinGecko — public feeds, no keys, fail-soft per
   section, 5-minute cache, own-branded (headlines link to source,
   no third-party embeds)
-- Every headline gets a game-theory read: who the players are and
-  what game they're in (deterrence, coalition, bargaining between
-  floors, hide-and-seek, information game) — von Neumann &
-  Morgenstern applied to the news, plus an elf brief of top items
+- Elf brief of top items across sections
