@@ -144,5 +144,9 @@ Behavior* (von Neumann & Morgenstern) as a working decision tool.
   saddle exists, and formatted checks — name the game, third-player /
   coalition, dummy check, bluff quota (concealment, never false
   facts), outside option — plus a plain verdict
-- UI panel on the home page with editable fields; stdlib only,
-  fail-soft on bad payoff grids (returns a friendly example)
+- UI panel on the home page is a plain server-side form
+  (`GET /game`, no JavaScript in the path): submit renders a result
+  page with plain verdict, 3 next moves, payoff matrix, and checks.
+  Optional real `ask` / `floor_price` inputs price the hold/discount
+  rule; blank payoffs are labeled EXAMPLE numbers. Stdlib only,
+  fail-soft on bad payoff grids
