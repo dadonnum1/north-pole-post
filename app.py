@@ -604,6 +604,11 @@ def game_elf(payload=None):
     players = _split_list(payload.get("players"), ["You", "Buyer"])
     your_moves = _split_list(payload.get("your_moves"), ["Hold price", "Discount"])
     their_moves = _split_list(payload.get("their_moves"), ["Buy now", "Wait"])
+    example_numbers = not str(payload.get("payoffs") or "").strip()
+    def _money(v):
+        try: return float(str(v).replace("$","").replace(",","")) if str(v or "").strip() else None
+        except Exception: return None
+    ask = _money(payload.get("ask")); floor_price = _money(payload.get("floor_price"))
     matrix, err = _parse_matrix(payload.get("payoffs") or "90,20; 50,40",
                                 len(your_moves), len(their_moves))
     outside = str(payload.get("outside_option") or "second buyer / hold the name").strip()[:240]
@@ -687,23 +692,51 @@ def game_elf(payload=None):
         {"check": "Bluff quota", "result": bluff},
         {"check": "Outside option", "result": outside_note},
     ]
-    text = ("♟️ GAME THEORY ELF — " + situation + "\n"
+    is_domain = bool(re.search(r"\b[a-z0-9-]+\.(com|net|org|ai|si|io|co)\b", situation, re.I)) or "domain" in situation.lower()
+    price_line = ""
+    if ask and floor_price:
+        price_line = f"Ask ${ask:,.0f}, walk-away ${floor_price:,.0f}. Any offer at/above ${floor_price:,.0f} beats holding; below it, walk. Never reveal the floor."
+    elif ask:
+        price_line = f"Ask ${ask:,.0f}. Set a private walk-away floor before negotiating — without one, every discount is improvised."
+    elif floor_price:
+        price_line = f"Walk-away ${floor_price:,.0f} (private). Price the ask above it; never reveal the floor."
+    else:
+        price_line = "No real ask/floor entered — add them above for a priced rule. Numbers below are EXAMPLE only."
+    if is_domain:
+        plain = (f"VERDICT: Don't negotiate with one buyer alone. {price_line} "
+                 "One buyer = price lands wherever they push it. A second real buyer this week is what moves the price toward your ask.")
+        moves = [
+            "1. RECRUIT A SECOND BUYER THIS WEEK: pitch 3-5 proven buyers in parallel (funded companies on worse name variants first), same week, benefit-first, bare domain name as the link. Tell each only that the name is available — never invent another offer.",
+            f"2. HOLD/DISCOUNT RULE: hold at ask on first touch; discount only against a real counter with a deadline, in shrinking steps, never below your floor. {price_line}",
+            f"3. CONCEAL: {conceal}. Reveal: {unique}. Scarcity only if real (a true deadline or a true second buyer).",
+        ]
+    else:
+        plain = f"VERDICT: {verdict} {price_line}"
+        moves = [
+            "1. RECRUIT THE THIRD PLAYER: add a second counterparty/partner/deadline this week — competition or coalition sets the point, one-on-one bargaining doesn't.",
+            f"2. HOLD/DISCOUNT RULE: play {your_moves[best_row]} (guarantees the floor); concede only against a real counter-move, in shrinking steps. {price_line}",
+            f"3. CONCEAL: {conceal}. Lead with your unique asset: {unique}. Concealment at quota, never false facts.",
+        ]
+    text = ("♟️ " + situation + "\n\n" + plain + "\n\nDO THIS NEXT:\n"
+            + "\n".join(moves)
+            + "\n\n— Math proof below ("
+            + ("EXAMPLE numbers, not your real payoffs" if example_numbers else "your numbers")
+            + ") —\n"
             "Players: " + ", ".join(players) + "\n"
             "Your moves: " + ", ".join(your_moves) + "\n"
             "Their moves: " + ", ".join(their_moves) + "\n"
             "Payoffs (yours): " + "; ".join(
                 your_moves[i] + " [" + ", ".join(f"{x:g}" for x in matrix[i]) + "]"
-                for i in range(len(matrix))) + "\n\n"
+                for i in range(len(matrix))) + "\n"
             + "\n".join(f"• {c['check']}: {c['result']}" for c in checks)
-            + ("\n• Mixed dosage: " + json.dumps(mixed["your_mix"]) if mixed else "")
-            + "\n\nVERDICT: " + verdict)
+            + ("\n• Mixed dosage: " + json.dumps(mixed["your_mix"]) if mixed else ""))
     return {"ok": True, "situation": situation, "players": players,
             "your_moves": your_moves, "their_moves": their_moves,
             "payoffs": matrix, "guaranteed_floor": floor,
             "floor_move": your_moves[best_row], "opponent_cap": ceiling,
             "cap_move": their_moves[best_col], "saddle_point": saddle,
             "value": value, "mixed_strategy": mixed, "checks": checks,
-            "verdict": verdict, "text": text,
+            "verdict": plain, "next_moves": moves, "example_numbers": example_numbers, "ask": ask, "floor_price": floor_price, "text": text,
             "source": "Theory of Games and Economic Behavior (von Neumann & Morgenstern)"}
 
 # ---------- pass 3 extras ----------
@@ -798,7 +831,7 @@ s.textContent=JSON.stringify(d,null,2)}).catch(e=>s.textContent='Error '+e)</scr
 # ---------- HTTP + better UI ----------
 PAGE = """<!doctype html>
 <meta charset=utf-8>
-<title>North Pole Post</title>
+<title>North Pole Post</title><!-- v2026-12-29-jsfix -->
 <meta name=viewport content="width=device-width,initial-scale=1">
 <style>
 body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding:16px 20px 40px}
@@ -846,7 +879,9 @@ button:disabled{opacity:.6}
 <label for=g_players>Players</label><input id=g_players placeholder="You, Buyer">
 <label for=g_your>Your moves</label><input id=g_your placeholder="Hold price, Discount">
 <label for=g_their>Their moves</label><input id=g_their placeholder="Buy now, Wait">
-<label for=g_pay>Payoffs (your payoff per cell)</label><input id=g_pay placeholder="90,20; 50,40">
+<label for=g_ask>Your ask price $ (optional, real number)</label><input id=g_ask inputmode=decimal placeholder="e.g. 32999">
+<label for=g_floorprice>Your walk-away floor $ (optional, never shown to buyer)</label><input id=g_floorprice inputmode=decimal placeholder="e.g. 10000">
+<label for=g_pay>Payoffs (optional — blank uses EXAMPLE numbers)</label><input id=g_pay placeholder="90,20; 50,40">
 <label for=g_out>Outside option / walk-away</label><input id=g_out placeholder="second buyer / hold the name">
 <label for=g_unique>Your unique asset</label><input id=g_unique placeholder="exact-match name + ready close">
 <label for=g_conceal>Conceal (bluff quota)</label><input id=g_conceal placeholder="floor price and deadline">
@@ -976,11 +1011,11 @@ function callElf(){
     rec.onresult=async e=>{const q=e.results[0][0].transcript;show('📞 You: '+q);
       let ans; if(/brief/i.test(q)){const r=await j('/api/brief');ans=r.brief}
       else{const r=await j('/api/note',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q.endsWith('?')?q:q+'?'})});ans=r.reply||'Filed.'}
-      show('📞 You: '+q+'\n🧝 Elf: '+ans);
+      show('📞 You: '+q+'\\n🧝 Elf: '+ans);
       const u=new SpeechSynthesisUtterance(ans.replace(/[#*]/g,''));u.onend=()=>{if(calling)listen()};speechSynthesis.speak(u)};
     rec.onerror=e=>{if(calling)show('📞 Call error: '+e.error)};rec.start()}
 }
-async function gameElf(){
+window.gameElf=async function(){
   const box=document.getElementById('game_result'),btn=document.getElementById('game_btn');
   box.style.display='block';box.className='';box.textContent='♟️ Naming the game…';
   btn.disabled=true;btn.textContent='♟️ Working…';
@@ -988,13 +1023,13 @@ async function gameElf(){
   try{const r=await j('/api/game',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
     situation:g_situation.value,players:g_players.value,your_moves:g_your.value,
     their_moves:g_their.value,payoffs:g_pay.value,outside_option:g_out.value,
-    unique_asset:g_unique.value,conceal:g_conceal.value})});
-    if(r.ok){box.textContent=r.text}else{box.className='err';box.textContent='Game elf error: '+(r.error||'unknown')+'\nTry payoffs like 90,20; 50,40'}}
+    unique_asset:g_unique.value,conceal:g_conceal.value,ask:g_ask.value,floor_price:g_floorprice.value})});
+    if(r.ok){box.textContent=r.text}else{box.className='err';box.textContent='Game elf error: '+(r.error||'unknown')+'\\nTry payoffs like 90,20; 50,40'}}
   catch(e){box.className='err';box.textContent='Error: '+e+' — check connection and tap again.'}
   btn.disabled=false;btn.textContent='♟️ Name the game + find my floor';
   box.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
-loadNotes(); loadGithub(); loadCardwall(); evidence();
+[loadNotes,loadGithub,loadCardwall,evidence].forEach(f=>{try{f()}catch(e){console.error(e)}});
 </script>
 """
 
@@ -1013,6 +1048,8 @@ class H(BaseHTTPRequestHandler):
             body = PAGE.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
