@@ -31,6 +31,20 @@ CARDWALL_REPO = os.environ.get("CARDWALL_REPO", "dadonnum1/north-pole-post")
 def log(*a):
     print("[north-pole-post]", *a, file=sys.stderr, flush=True)
 
+# Visible loading state for navigation/form buttons on server-rendered
+# pages: label flips to Working the instant tapped, so no button ever
+# looks dead while the next page loads. Never disables the submitter
+# (that can cancel the form submit) — pointer-events off instead.
+BUSY_JS = """<script>
+document.addEventListener('click',function(e){
+  var b=e.target.closest('button'); if(!b) return;
+  if(b.closest('a')||(b.type==='submit'&&b.form)){
+    b.innerHTML='\u23f3 Working\u2026'; b.setAttribute('aria-busy','true');
+    b.style.opacity='.65'; b.style.pointerEvents='none';
+  }
+},true);
+</script>"""
+
 # ---------- storage ----------
 def db():
     c = sqlite3.connect(DB, timeout=10)
@@ -778,7 +792,7 @@ def world_page():
             + santa_block(d) + continent_buttons()
             + f"<div class=card><h2>🧝 Elf brief</h2><pre>{e(d['brief'])}</pre></div>"
             + "".join(cards) +
-            "<p>Headlines link to their source. Public feeds only, nothing embedded.</p>")
+            "<p>Headlines link to their source. Public feeds only, nothing embedded.</p>" + BUSY_JS)
 
 
 def topic_news(topic, limit=8):
@@ -976,7 +990,7 @@ def watch_page(msg=""):
             + watch_preset_buttons()
             + "<form method=POST action=/watch/check>"
               "<button type=submit>🔄 What changed?</button></form></div>"
-            + "".join(cards))
+            + "".join(cards) + BUSY_JS)
 
 # ---------- ask intents: time / price (real answers, no note dumps) ----------
 _PLACE_TZ = {
@@ -1239,7 +1253,7 @@ def ask_page(question):
             "a{color:#ffd166}.meta{font-size:13px;opacity:.75}pre{white-space:pre-wrap;font-family:Georgia,serif}</style>"
             "<h1>🧝 News elf</h1>"
             + continent_buttons() + body +
-            "<p><a href='/'>← North Pole Post</a> · <a href='/world'>🌍 World elf</a></p>")
+            "<p><a href='/'>← North Pole Post</a> · <a href='/world'>🌍 World elf</a></p>" + BUSY_JS)
 
 
 # ---------- pass 3 extras ----------
@@ -1347,6 +1361,8 @@ button{background:#e63946;color:#fff;border:0;padding:10px 18px;font-size:16px;b
 small{opacity:.8}
 label{display:block;font-weight:bold;margin:10px 0 4px}
 button:disabled{opacity:.6}
+.result{scroll-margin-top:14px}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#ffd166;color:#17301f;font-weight:bold;padding:12px 20px;border-radius:999px;box-shadow:0 6px 24px rgba(0,0,0,.45);z-index:99;display:none;max-width:92vw;text-align:center}
 </style>
 <div class=lights id=l></div>
 <h1>🎄 North Pole Post</h1>
@@ -1364,49 +1380,75 @@ __SANTA__
 __HOME_SUMMARY__
 <div id=gh></div>
 <div class=card><b>📬 File a note</b> — tap one, the elf files it:<br>
-<button onclick="presetNote('Remind me to call Sam tomorrow #family')">⏰ Remind me tomorrow</button>
-<button onclick="presetNote('Idea: hot chocolate machine for the workshop')">💡 File an idea</button>
-<button onclick="presetNote('Gift list: check who is left to buy for')">🎁 Gift-list note</button>
+<button onclick="presetNote('Remind me to call Sam tomorrow #family',this)">⏰ Remind me tomorrow</button>
+<button onclick="presetNote('Idea: hot chocolate machine for the workshop',this)">💡 File an idea</button>
+<button onclick="presetNote('Gift list: check who is left to buy for',this)">🎁 Gift-list note</button>
 </div>
 <p>
-  <button onclick=brief()>Daily brief</button>
-  <button onclick=loadNotes()>Show notes</button>
-  <button onclick=conns()>Connectors</button>
-  <button onclick=knit()>🧶 Knit my notes into a sweater</button>
-  <button onclick=publish()>📌 Publish sweater to GitHub cardwall</button>
-  <button onclick=syncTasks()>✅ Sync tasks to GitHub issues</button>
-  <button onclick=voiceBrief()>🔊 Hear the brief</button>
+  <button onclick=brief(this)>Daily brief</button>
+  <button onclick=loadNotes(this)>Show notes</button>
+  <button onclick=conns(this)>Connectors</button>
+  <button onclick=knit(this)>🧶 Knit my notes into a sweater</button>
+  <button onclick=publish(this)>📌 Publish sweater to GitHub cardwall</button>
+  <button onclick=syncTasks(this)>✅ Sync tasks to GitHub issues</button>
+  <button onclick=voiceBrief(this)>🔊 Hear the brief</button>
   <a href="/video"><button type=button>🎬 Little video</button></a>
   <a href="/card.svg"><button type=button>🖼️ Picture card</button></a>
-  <button onclick=evidence()>🔎 Live evidence</button>
-  <button onclick=ghSweater()>🧶 Sweater from my GitHub</button>
-  <button onclick=checkin()>🎄 Elf check-in now</button>
+  <button onclick=evidence(this)>🔎 Live evidence</button>
+  <button onclick=ghSweater(this)>🧶 Sweater from my GitHub</button>
+  <button onclick=checkin(this)>🎄 Elf check-in now</button>
   <a href="/status"><button type=button>📟 Status page</button></a>
   <a href="/world"><button type=button>🌍 World elf — live crazy stuff</button></a>
 </p>
-<div id=stitch></div>
-<div id=sweater></div>
-<div id=cardwall></div>
-<div id=out></div>
-<div id=notes></div>
+<div id=stitch class=result></div>
+<div id=sweater class=result></div>
+<div id=cardwall class=result></div>
+<div id=out class=result aria-live=polite></div>
+<div id=notes class=result></div>
+<div id=toast role=status aria-live=polite></div>
 <script>
 const cols=['#e63946','#ffd166','#06d6a0','#118ab2','#f72585'];
 l.innerHTML=Array.from({length:36},(_,i)=>`<span style="background:${cols[i%5]};animation-delay:${i/8}s"></span>`).join('');
 async function j(u,o){const r=await fetch(u,o);return r.json()}
 function esc(x){return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
-function show(x){out.innerHTML='<div class=card>'+esc(x)+'</div>'}
-async function presetNote(v){
-  show('Posting…');
+let toastTimer=null;
+function toast(msg,hold){
+  const t=document.getElementById('toast'); t.textContent=msg; t.style.display='block';
+  clearTimeout(toastTimer);
+  if(!hold) toastTimer=setTimeout(()=>{t.style.display='none'},2600);
+}
+function reveal(el){
+  if(!el) return;
+  el.scrollIntoView({behavior:'smooth',block:'start'});
+  setTimeout(()=>el.scrollIntoView({behavior:'smooth',block:'start'}),120);
+}
+function busy(btn){
+  if(!btn) return function(){};
+  const orig=btn.innerHTML;
+  btn.disabled=true; btn.setAttribute('aria-busy','true'); btn.innerHTML='⏳ Working…';
+  toast('⏳ Working…',true);
+  return function(){btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=orig};
+}
+function show(x,scroll){
+  out.innerHTML='<div class=card>'+esc(x)+'</div>';
+  if(scroll){reveal(out);toast('✅ Done — result here');}
+}
+function loading(msg){out.innerHTML='<div class=card>⏳ '+esc(msg)+'</div>';reveal(out);}
+async function presetNote(v,btn){
+  const done=busy(btn); loading('Posting…');
   try{
     const r=await j('/api/note',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
-    show(r.reply||JSON.stringify(r)); loadNotes();
-  }catch(e){show('Error: '+e)}
+    await loadNotes(); show(r.reply||JSON.stringify(r),true);
+  }catch(e){show('Error: '+e,true)}finally{done()}
 }
-async function brief(){
-  try{const r=await j('/api/brief'); show(r.brief+'\\n\\n(via '+r.via+')')}
-  catch(e){show('Error: '+e)}
+async function brief(btn){
+  const done=busy(btn); if(btn)loading('Getting your brief…');
+  try{const r=await j('/api/brief'); show(r.brief+'\\n\\n(via '+r.via+')',!!btn)}
+  catch(e){show('Error: '+e,true)}finally{done()}
 }
-async function loadNotes(){
+async function loadNotes(btn){
+  const done=busy(btn);
+  if(btn){notes.innerHTML='<div class=card>⏳ Loading notes…</div>';reveal(notes);}
   try{
     const [r,wall]=await Promise.all([j('/api/notes'),j('/api/cardwall').catch(()=>({}))]);
     const repo=wall.repo||'';
@@ -1415,17 +1457,22 @@ async function loadNotes(){
       '<div class=meta>'+esc(n.kind)+(n.due?' · due '+esc(n.due):'')+
       (n.tags?' · #'+esc(n.tags.replace(/,/g,' #')):'')+
       ((n.gh_issue&&repo)?' · <a href="https://github.com/'+repo+'/issues/'+n.gh_issue+'">issue #'+n.gh_issue+'</a>':'')+
-      (n.done?'':' · <a href="#" onclick="doneNote('+n.id+');return false">done</a>')+
+      (n.done?'':' · <a href="#" onclick="doneNote('+n.id+',this);return false">done</a>')+
       '</div></div>').join('')||'<div class=card>No notes yet.</div>';
-  }catch(e){show('Error: '+e)}
+    if(btn){reveal(notes);toast('✅ Done — notes here');}
+  }catch(e){show('Error: '+e,true)}finally{done()}
 }
-async function doneNote(id){
-  await j('/api/done',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})});
-  loadNotes();
+async function doneNote(id,el){
+  toast('⏳ Working…',true); if(el)el.textContent='working…';
+  try{
+    await j('/api/done',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})});
+    await loadNotes(); reveal(notes); toast('✅ Done');
+  }catch(e){show('Error: '+e,true)}
 }
-async function conns(){
-  try{const r=await j('/api/connectors'); show(JSON.stringify(r,null,2))}
-  catch(e){show('Error: '+e)}
+async function conns(btn){
+  const done=busy(btn); if(btn)loading('Checking connectors…');
+  try{const r=await j('/api/connectors'); show(JSON.stringify(r,null,2),!!btn)}
+  catch(e){show('Error: '+e,true)}finally{done()}
 }
 async function loadGithub(){
   try{
@@ -1436,22 +1483,25 @@ async function loadGithub(){
       '<div class=meta>live via Sprites GitHub connector — no key on this Sprite</div></div>';
   }catch(e){gh.innerHTML='<div class=card>GitHub: '+esc(e)+'</div>'}
 }
-async function knit(){
-  sweater.innerHTML='<div class=card>Knitting…</div>';
+async function knit(btn){
+  const done=busy(btn);
+  sweater.innerHTML='<div class=card>⏳ Knitting…</div>'; reveal(sweater);
   try{
     const v='';
     const r=await j('/api/sweater',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
     sweater.innerHTML='<div class=card>'+r.svg+'<div class=meta>seeded from: '+esc(r.seed_text)+'</div></div>';
-  }catch(e){sweater.innerHTML='<div class=card>Error: '+esc(e)+'</div>'}
+    reveal(sweater); toast('✅ Done — sweater here');
+  }catch(e){sweater.innerHTML='<div class=card>Error: '+esc(e)+'</div>';reveal(sweater);}
+  finally{done()}
 }
-async function publish(){
-  show('Publishing to the cardwall…');
+async function publish(btn){
+  const done=busy(btn); loading('Publishing to the cardwall…');
   try{
     const v='';
     const r=await j('/api/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
-    if(r.ok){show('📌 On the cardwall: '+r.issue.html_url)}else{show('Publish failed: '+r.error)}
-    loadCardwall();
-  }catch(e){show('Error: '+e)}
+    await loadCardwall();
+    if(r.ok){show('📌 On the cardwall: '+r.issue.html_url,true)}else{show('Publish failed: '+r.error,true)}
+  }catch(e){show('Error: '+e,true)}finally{done()}
 }
 async function loadCardwall(){
   try{
@@ -1462,30 +1512,47 @@ async function loadCardwall(){
     }
   }catch(e){}
 }
-async function syncTasks(){
-  show('Syncing tasks to GitHub issues…');
+async function syncTasks(btn){
+  const done=busy(btn); loading('Syncing tasks to GitHub issues…');
   try{const r=await j('/api/sync-tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    show(r.ok?('✅ Synced. Created '+r.created.length+' issue(s)'+(r.created.length?': '+r.created.map(c=>c.url).join(' '):'')+', already synced '+r.already_synced.length):('Sync errors: '+JSON.stringify(r.errors)));
-    loadNotes(); loadCardwall();
-  }catch(e){show('Error: '+e)}
+    await loadNotes(); await loadCardwall();
+    show(r.ok?('✅ Synced. Created '+r.created.length+' issue(s)'+(r.created.length?': '+r.created.map(c=>c.url).join(' '):'')+', already synced '+r.already_synced.length):('Sync errors: '+JSON.stringify(r.errors)),true);
+  }catch(e){show('Error: '+e,true)}finally{done()}
 }
-async function evidence(){
-  try{const r=await j('/api/evidence'); show(JSON.stringify(r,null,2));
+async function evidence(btn){
+  const done=busy(btn); if(btn)loading('Fetching live evidence…');
+  try{const r=await j('/api/evidence'); show(JSON.stringify(r,null,2),!!btn);
     if(r.next_stitch) stitch.innerHTML='<div class=card>🧵 <b>Next stitch:</b> '+esc(r.next_stitch.action)+' <span class=meta>('+esc(r.next_stitch.why)+')</span></div>';
-  }catch(e){show('Error: '+e)}
+  }catch(e){show('Error: '+e,true)}finally{done()}
 }
-async function voiceBrief(){
-  try{const r=await j('/api/brief'); show(r.brief);
+async function voiceBrief(btn){
+  const done=busy(btn); if(btn)loading('Getting your brief…');
+  try{const r=await j('/api/brief'); show(r.brief,!!btn);
     const u=new SpeechSynthesisUtterance(r.brief.replace(/[#*]/g,'')); u.rate=1.02; speechSynthesis.speak(u);
-  }catch(e){show('Error: '+e)}
+  }catch(e){show('Error: '+e,true)}finally{done()}
 }
-async function ghSweater(){sweater.innerHTML='<div class=card>Knitting from GitHub…</div>';
-  try{const r=await j('/api/sweater-github');sweater.innerHTML='<div class=card>'+r.svg+'<div class=meta>'+esc(r.seed_text)+'</div></div>'}
-  catch(e){show('Error: '+e)}}
-async function checkin(){show('Elf checking in…');
+async function ghSweater(btn){
+  const done=busy(btn);
+  sweater.innerHTML='<div class=card>⏳ Knitting from GitHub…</div>'; reveal(sweater);
+  try{const r=await j('/api/sweater-github');
+    sweater.innerHTML='<div class=card>'+r.svg+'<div class=meta>'+esc(r.seed_text)+'</div></div>';
+    reveal(sweater); toast('✅ Done — sweater here');}
+  catch(e){show('Error: '+e,true)}finally{done()}
+}
+async function checkin(btn){
+  const done=busy(btn); loading('Elf checking in…');
   try{const r=await j('/api/checkin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-  show(r.ok?('🎄 Check-in posted: '+r.issue+(r.deduped?' (already posted today)':'')):('Check-in failed: '+r.error));loadCardwall()}
-  catch(e){show('Error: '+e)}}
+  await loadCardwall();
+  show(r.ok?('🎄 Check-in posted: '+r.issue+(r.deduped?' (already posted today)':'')):('Check-in failed: '+r.error),true)}
+  catch(e){show('Error: '+e,true)}finally{done()}
+}
+document.addEventListener('click',function(e){
+  var b=e.target.closest('button'); if(!b||b.disabled) return;
+  if(b.closest('a')||(b.type==='submit'&&b.form)){
+    b.innerHTML='⏳ Working…'; b.setAttribute('aria-busy','true');
+    b.style.opacity='.65'; b.style.pointerEvents='none'; toast('⏳ Working…',true);
+  }
+},true);
 [loadNotes,loadGithub,loadCardwall,evidence].forEach(f=>{try{f()}catch(e){console.error(e)}});
 </script>
 """
