@@ -604,11 +604,11 @@ def game_elf(payload=None):
     players = _split_list(payload.get("players"), ["You", "Buyer"])
     your_moves = _split_list(payload.get("your_moves"), ["Hold price", "Discount"])
     their_moves = _split_list(payload.get("their_moves"), ["Buy now", "Wait"])
-    matrix, err = _parse_matrix(payload.get("payoffs", "90,20; 50,40"),
+    matrix, err = _parse_matrix(payload.get("payoffs") or "90,20; 50,40",
                                 len(your_moves), len(their_moves))
-    outside = str(payload.get("outside_option") or "").strip()[:240]
-    unique = str(payload.get("unique_asset") or "").strip()[:240]
-    conceal = str(payload.get("conceal") or "").strip()[:240]
+    outside = str(payload.get("outside_option") or "second buyer / hold the name").strip()[:240]
+    unique = str(payload.get("unique_asset") or "exact-match name + ready close").strip()[:240]
+    conceal = str(payload.get("conceal") or "floor price and deadline").strip()[:240]
     if err:
         return {"ok": False, "error": err,
                 "example": {"situation": situation, "players": players,
@@ -842,14 +842,14 @@ button:disabled{opacity:.6}
   <button onclick="document.getElementById('game_card').scrollIntoView({behavior:'smooth'})">♟️ Game theory elf</button>
 </p>
 <div class=card id=game_card><b>♟️ Game theory decision elf</b> — name the game, guarantee the floor.
-<label for=g_situation>Situation</label><input id=g_situation value="Sell the domain name">
-<label for=g_players>Players</label><input id=g_players value="You, Buyer">
-<label for=g_your>Your moves</label><input id=g_your value="Hold price, Discount">
-<label for=g_their>Their moves</label><input id=g_their value="Buy now, Wait">
-<label for=g_pay>Payoffs (your payoff per cell)</label><input id=g_pay value="90,20; 50,40">
-<label for=g_out>Outside option / walk-away</label><input id=g_out value="second buyer / hold the name">
-<label for=g_unique>Your unique asset</label><input id=g_unique value="exact-match name + ready close">
-<label for=g_conceal>Conceal (bluff quota)</label><input id=g_conceal value="floor price and deadline">
+<label for=g_situation>Situation</label><input id=g_situation placeholder="Sell the domain name">
+<label for=g_players>Players</label><input id=g_players placeholder="You, Buyer">
+<label for=g_your>Your moves</label><input id=g_your placeholder="Hold price, Discount">
+<label for=g_their>Their moves</label><input id=g_their placeholder="Buy now, Wait">
+<label for=g_pay>Payoffs (your payoff per cell)</label><input id=g_pay placeholder="90,20; 50,40">
+<label for=g_out>Outside option / walk-away</label><input id=g_out placeholder="second buyer / hold the name">
+<label for=g_unique>Your unique asset</label><input id=g_unique placeholder="exact-match name + ready close">
+<label for=g_conceal>Conceal (bluff quota)</label><input id=g_conceal placeholder="floor price and deadline">
 <button id=game_btn onclick=gameElf()>♟️ Name the game + find my floor</button>
 <div id=game_result role=status></div>
 <div class=meta>Payoffs = your payoff per cell, rows = your moves, columns = their moves. Bluff = concealment at quota, never false facts.</div></div>
