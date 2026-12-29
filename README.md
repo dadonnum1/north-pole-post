@@ -150,3 +150,20 @@ Behavior* (von Neumann & Morgenstern) as a working decision tool.
   Optional real `ask` / `floor_price` inputs price the hold/discount
   rule; blank payoffs are labeled EXAMPLE numbers. Stdlib only,
   fail-soft on bad payoff grids
+
+## World elf — live crazy stuff (Dec 29, 2026)
+
+Not a niche tool: a live world-events agent for anyone.
+
+- `/world` — server-rendered live feed (no JS dependency): world
+  news, tech/AI, M4.5+ earthquakes (24h), actively-exploited cyber
+  threats, crypto markets
+- `/api/world` — same as JSON with fetch timestamp
+- Sources: BBC RSS, USGS GeoJSON, CISA Known Exploited
+  Vulnerabilities, CoinGecko — public feeds, no keys, fail-soft per
+  section, 5-minute cache, own-branded (headlines link to source,
+  no third-party embeds)
+- Every headline gets a game-theory read: who the players are and
+  what game they're in (deterrence, coalition, bargaining between
+  floors, hide-and-seek, information game) — von Neumann &
+  Morgenstern applied to the news, plus an elf brief of top items
