@@ -44,6 +44,11 @@ def db():
         c.execute("ALTER TABLE notes ADD COLUMN embedding TEXT")
     if "gh_issue" not in cols:
         c.execute("ALTER TABLE notes ADD COLUMN gh_issue INTEGER")
+    c.execute("""CREATE TABLE IF NOT EXISTS watches(
+        id INTEGER PRIMARY KEY, topic TEXT UNIQUE COLLATE NOCASE,
+        created_ts REAL, last_checked_ts REAL,
+        seen TEXT DEFAULT '[]', last_items TEXT DEFAULT '[]',
+        last_new TEXT DEFAULT '[]')""")
     c.commit()
     return c
 
@@ -506,6 +511,10 @@ def daily_brief():
     if not open_items:
         lines.append("Nothing open. The workshop is quiet.")
     try:
+        lines.append("\n" + watch_changes_text())
+    except Exception as e:
+        log("brief watch skipped:", e)
+    try:
         ns = next_stitch()
         lines.append(f"\nNEXT STITCH: {ns['action']} ({ns['why']})")
     except Exception as e:
@@ -524,7 +533,7 @@ def ask(question):
     if matches:
         semantic_ctx = "Semantic matches from Pinecone:\n" + "\n".join(
             f"- [{m.get('metadata',{}).get('kind','?')}] {m.get('metadata',{}).get('text','')}"
-            for m in matches if m.get("metadata")
+            for m in matches if m.get("metadata") and m["metadata"].get("kind") != "question"
         )
     # Fallback keyword
     words = [w.strip("?.!,") for w in question.split()
@@ -532,10 +541,11 @@ def ask(question):
              ("what", "did", "say", "about", "the", "and", "for", "with", "have", "that", "my", "notes")]
     hits = []
     for w in words[:4]:
-        hits = list_notes(q=w, limit=10)
+        hits = [n for n in list_notes(q=w, limit=20) if n["kind"] != "question"][:10]
         if hits:
             break
-    keyword_ctx = "\n".join(f"- [{n['kind']}] {n['text']}" for n in (hits or list_notes(limit=15)))
+    keyword_ctx = "\n".join(f"- [{n['kind']}] {n['text']}" for n in
+                             (hits or [n for n in list_notes(limit=30) if n["kind"] != "question"][:15]))
     ctx = (semantic_ctx + "\n\n" if semantic_ctx else "") + "Keyword notes:\n" + keyword_ctx
     ans, via = brain(f"User's notes:\n{ctx}\n\nQuestion: {question}")
     if ans and via != "error":
@@ -640,6 +650,108 @@ def world_events(force=False):
         _WORLD_CACHE.update(ts=now, data=data)
     return data
 
+# ---------- Santa mood globe ----------
+# Mood is counted, not claimed: good-news words minus bad-news words in
+# live headlines, minus actively-exploited cyber items and M4.5+ quakes,
+# plus market direction. The counts are shown next to Santa so anyone
+# can check the math. Simple keyword sentiment — labeled as such.
+_GOOD_WORDS = ("win", "wins", "peace", "deal", "growth", "record", "breakthrough",
+               "rescue", "saved", "celebrat", "surge", "rally", "recover", "hope",
+               "agreement", "launch", "success", "award", "champion", "relief")
+_BAD_WORDS = ("war", "kill", "dead", "death", "attack", "strike", "crisis",
+              "crash", "fire", "flood", "explosion", "bomb", "shoot", "terror",
+              "collapse", "warning", "threat", "purge", "investigation", "slow",
+              "fall", "drop", "ban", "sanction", "conflict", "drill")
+
+def santa_mood(d=None):
+    d = d or world_events()
+    titles = []
+    for key in ("world_news", "tech"):
+        titles += [i["title"].lower() for i in d["sections"].get(key, [])]
+    good = sum(t.count(w) for t in titles for w in _GOOD_WORDS)
+    bad = sum(t.count(w) for t in titles for w in _BAD_WORDS)
+    # Count only fresh/severe signals, not feed size: CVEs added in the
+    # last 2 days, quakes M6+. (Feeds always return 8 items; counting
+    # list length would pin Santa at angry forever.)
+    cutoff = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 2 * 86400))
+    cyber = sum(1 for i in d["sections"].get("cyber_threats", [])
+                if (i.get("published") or "") >= cutoff)
+    quakes = 0
+    for i in d["sections"].get("earthquakes", []):
+        m = re.match(r"M([\d.]+)", i["title"])
+        if m and float(m.group(1)) >= 6.0:
+            quakes += 1
+    mkt = 0.0
+    for i in d["sections"].get("markets", []):
+        m = re.search(r"\(([+-][\d.]+)%", i["title"])
+        if m: mkt += float(m.group(1))
+    score = good - bad - cyber - quakes + (1 if mkt > 0 else -1 if mkt < 0 else 0)
+    if score >= 3: mood, label = "happy", "😊 Santa is smiling"
+    elif score >= -2: mood, label = "okay", "😐 Santa is watchful"
+    elif score >= -8: mood, label = "worried", "😟 Santa is worried"
+    else: mood, label = "angry", "😠 Santa is angry"
+    why = (f"signals counted from live headlines: {good} good-news word(s), "
+           f"{bad} bad-news word(s), {cyber} newly exploited CVE(s) added in 2 days, "
+           f"{quakes} M6+ quake(s) in 24h, markets {mkt:+.1f}% combined. "
+           f"Score {score:+d} = good − bad − cyber − quakes ± market direction. "
+           "Simple keyword count, not a model — check the headlines below.")
+    return {"mood": mood, "label": label, "score": score, "good": good,
+            "bad": bad, "cyber": cyber, "quakes": quakes,
+            "markets_pct": round(mkt, 2), "why": why, "fetched_at": d["fetched_at"]}
+
+def santa_globe_svg(mood):
+    """Server-rendered Santa holding a globe; face follows the mood."""
+    mouth = {"happy": "M85 118 Q100 134 115 118", "okay": "M86 124 L114 124",
+             "worried": "M86 130 Q100 118 114 130",
+             "angry": "M86 132 Q100 118 114 132"}[mood]
+    brows = {"happy": ("M72 82 Q82 76 92 82", "M108 82 Q118 76 128 82"),
+             "okay": ("M72 80 L92 80", "M108 80 L128 80"),
+             "worried": ("M72 84 L92 76", "M108 76 L128 84"),
+             "angry": ("M72 74 L92 84", "M108 84 L128 74")}[mood]
+    cheek = "#f4a6a6" if mood == "happy" else "#e8b4a0"
+    return (
+        '<svg viewBox="0 0 200 200" width="180" height="180" role="img" '
+        f'aria-label="Santa mood: {mood}" xmlns="http://www.w3.org/2000/svg">'
+        # globe Santa is holding/checking
+        '<circle cx="152" cy="150" r="38" fill="#2a7fbf" stroke="#ffd166" stroke-width="3"/>'
+        '<path d="M128 132 q14-12 26-4 q-4 12-16 12 q-12 0-10-8Z" fill="#3fae6a"/>'
+        '<path d="M146 158 q16-6 24 6 q-8 12-22 8 q-8-6-2-14Z" fill="#3fae6a"/>'
+        '<path d="M124 156 q8-2 10 8 q-8 6-12-2Z" fill="#3fae6a"/>'
+        '<ellipse cx="152" cy="150" rx="38" ry="13" fill="none" stroke="#ffffff" stroke-opacity=".35"/>'
+        # beard + face
+        '<ellipse cx="100" cy="122" rx="46" ry="48" fill="#ffffff"/>'
+        '<circle cx="100" cy="96" r="36" fill="#f2c49b"/>'
+        f'<circle cx="76" cy="108" r="8" fill="{cheek}"/><circle cx="124" cy="108" r="8" fill="{cheek}"/>'
+        # hat
+        '<path d="M62 78 Q100 18 150 44 Q116 52 138 78 Q100 62 62 78Z" fill="#d90429"/>'
+        '<rect x="58" y="72" width="84" height="14" rx="7" fill="#ffffff"/>'
+        '<circle cx="150" cy="46" r="10" fill="#ffffff"/>'
+        # eyes, brows, nose, mouth
+        '<circle cx="84" cy="94" r="4" fill="#222"/><circle cx="116" cy="94" r="4" fill="#222"/>'
+        f'<path d="{brows[0]}" stroke="#ffffff" stroke-width="5" fill="none" stroke-linecap="round"/>'
+        f'<path d="{brows[1]}" stroke="#ffffff" stroke-width="5" fill="none" stroke-linecap="round"/>'
+        '<circle cx="100" cy="106" r="6" fill="#e58e7a"/>'
+        f'<path d="{mouth}" stroke="#8a4b2a" stroke-width="4" fill="none" stroke-linecap="round"/>'
+        # arm to globe
+        '<path d="M132 140 Q146 138 150 128" stroke="#d90429" stroke-width="14" fill="none" stroke-linecap="round"/>'
+        '<circle cx="150" cy="126" r="8" fill="#f2c49b"/>'
+        '</svg>')
+
+def santa_block(d=None):
+    try:
+        m = santa_mood(d)
+        e = html_escape
+        return (f"<div class=card style='display:flex;gap:16px;align-items:center;flex-wrap:wrap'>"
+                f"<div>{santa_globe_svg(m['mood'])}</div>"
+                f"<div style='flex:1;min-width:220px'><h2 style='margin:4px 0'>{e(m['label'])}</h2>"
+                f"<div>Santa checks the globe so you don't have to read every feed.</div>"
+                f"<div class=meta style='margin-top:8px'>Why: {e(m['why'])}<br>"
+                f"Fetched {e(m['fetched_at'])} · <a href='/world'>see the headlines</a> · "
+                f"<a href='/watch'>watch a topic</a></div></div></div>")
+    except Exception as ex:
+        log("santa block skipped:", ex)
+        return ""
+
 def world_page():
     d = world_events()
     e = html_escape
@@ -663,7 +775,8 @@ def world_page():
             "<h1>🌍 World elf — crazy stuff happening now</h1>"
             f"<p>Live public feeds fetched {e(d['fetched_at'])} · sources: {e(', '.join(d['sources']))} · "
             "<a style='color:#ffd166' href='/'>← North Pole Post</a> · <a style='color:#ffd166' href='/api/world'>raw JSON</a></p>"
-            f"<div class=card><h2>🧝 Elf brief</h2><pre>{e(d['brief'])}</pre></div>"
+            + santa_block(d) + continent_buttons()
+            + f"<div class=card><h2>🧝 Elf brief</h2><pre>{e(d['brief'])}</pre></div>"
             + "".join(cards) +
             "<p>Headlines link to their source. Public feeds only, nothing embedded.</p>")
 
@@ -688,6 +801,285 @@ def topic_news(topic, limit=8):
         log("topic world filter skipped:", e)
     return items[:limit]
 
+# ---------- watch elf: tell me what changed ----------
+# The real-need feature: you name a topic once (China, Bitcoin, a CVE,
+# a company), the elf stores it on the Sprite disk, and every check
+# answers one question — what is NEW since last time? Headline diff
+# against everything seen before, no fluff, no re-reading the same feed.
+WATCH_CAP = 12
+
+def _norm_title(t):
+    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
+
+def list_watches():
+    with db() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT id,topic,created_ts,last_checked_ts,last_items,last_new "
+            "FROM watches ORDER BY created_ts ASC")]
+    for r in rows:
+        r["last_items"] = json.loads(r["last_items"] or "[]")
+        r["last_new"] = json.loads(r["last_new"] or "[]")
+    return rows
+
+def add_watch(topic):
+    topic = re.sub(r"\s+", " ", (topic or "").strip())[:80]
+    if not topic:
+        return None, "Give me a topic — e.g. China, Bitcoin, CVE-2026, Tesla."
+    with db() as c:
+        existing = c.execute("SELECT id FROM watches WHERE topic=? COLLATE NOCASE",
+                             (topic,)).fetchone()
+        if existing:
+            return existing[0], f"Already watching {topic}."
+        count = c.execute("SELECT COUNT(*) FROM watches").fetchone()[0]
+        if count >= WATCH_CAP:
+            return None, f"Watch list full ({WATCH_CAP}). Remove one first."
+        cur = c.execute("INSERT INTO watches(topic,created_ts) VALUES(?,?)",
+                        (topic, time.time()))
+        c.commit()
+        return cur.lastrowid, f"Watching {topic}. First check sets the baseline."
+
+def remove_watch(watch_id):
+    with db() as c:
+        cur = c.execute("DELETE FROM watches WHERE id=?", (watch_id,))
+        c.commit()
+        return cur.rowcount > 0
+
+def check_watch(row, items=None):
+    """Fetch latest for one watch, diff vs seen titles, persist.
+    items injectable for tests. Returns dict with new/baseline."""
+    if items is None:
+        items = topic_news(row["topic"], limit=8)
+    with db() as c:
+        cur = c.execute("SELECT seen,last_checked_ts FROM watches WHERE id=?",
+                        (row["id"],)).fetchone()
+        seen = set(json.loads(cur[0] or "[]")) if cur else set()
+        prev_checked = cur[1] if cur else None
+    baseline = not seen
+    new_items = [i for i in items if _norm_title(i["title"]) not in seen]
+    seen |= {_norm_title(i["title"]) for i in items}
+    now = time.time()
+    with db() as c:
+        c.execute("UPDATE watches SET last_checked_ts=?,seen=?,last_items=?,last_new=? WHERE id=?",
+                  (now, json.dumps(sorted(seen)[-300:]), json.dumps(items),
+                   json.dumps([] if baseline else new_items), row["id"]))
+        c.commit()
+    return {"id": row["id"], "topic": row["topic"], "items": items,
+            "new": [] if baseline else new_items, "baseline": baseline,
+            "prev_checked_ts": prev_checked, "checked_ts": now}
+
+def check_all_watches(stale_after=None):
+    """Check every watch (parallel fetch). stale_after seconds: skip
+    watches checked more recently than that (brief/check-in path)."""
+    rows = list_watches()
+    now = time.time()
+    results = []
+    todo = []
+    for r in rows:
+        if stale_after and r["last_checked_ts"] and now - r["last_checked_ts"] < stale_after:
+            results.append({"id": r["id"], "topic": r["topic"], "items": r["last_items"],
+                            "new": r["last_new"], "baseline": False,
+                            "prev_checked_ts": r["last_checked_ts"],
+                            "checked_ts": r["last_checked_ts"], "cached": True})
+        else:
+            todo.append(r)
+    if todo:
+        with ThreadPoolExecutor(max_workers=min(6, len(todo))) as ex:
+            futs = {ex.submit(check_watch, r): r for r in todo}
+            for f, r in futs.items():
+                try:
+                    results.append(f.result(timeout=30))
+                except Exception as e:
+                    log("watch check", r["topic"], "failed:", e)
+                    results.append({"id": r["id"], "topic": r["topic"],
+                                    "items": r["last_items"], "new": [],
+                                    "baseline": False, "error": str(e)[:200],
+                                    "prev_checked_ts": r["last_checked_ts"],
+                                    "checked_ts": r["last_checked_ts"]})
+    order = {r["id"]: n for n, r in enumerate(rows)}
+    results.sort(key=lambda r: order.get(r["id"], 99))
+    return results
+
+def watch_changes_text(results=None, stale_after=1800):
+    """Plain-English what-changed block for brief / check-in / ask."""
+    if results is None:
+        results = check_all_watches(stale_after=stale_after)
+    if not results:
+        return "👁️ Watch elf: nothing on the watch list yet. Add a topic at /watch and I'll tell you what changes."
+    lines = ["👁️ WATCH ELF — what changed"]
+    for r in results:
+        when = (time.strftime("%b %d %H:%M UTC", time.gmtime(r["prev_checked_ts"]))
+                if r.get("prev_checked_ts") else None)
+        if r.get("baseline"):
+            lines.append(f"• {r['topic']}: baseline set, {len(r['items'])} headline(s) on file. Next check shows only what's new.")
+        elif r["new"]:
+            lines.append(f"• {r['topic']}: {len(r['new'])} NEW since {when or 'last check'}:")
+            for i in r["new"][:5]:
+                lines.append(f"  - {i['title']} ({i['source']})")
+        else:
+            lines.append(f"• {r['topic']}: nothing new since {when or 'last check'}.")
+    return "\n".join(lines)
+
+def watch_page(msg=""):
+    e = html_escape
+    rows = list_watches()
+    cards = []
+    for r in rows:
+        checked = (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(r["last_checked_ts"]))
+                   if r["last_checked_ts"] else "never")
+        new_titles = {_norm_title(i["title"]) for i in r["last_new"]}
+        if r["last_new"]:
+            change = f"<b>🆕 {len(r['last_new'])} new at last check</b>"
+        elif r["last_checked_ts"]:
+            change = "Nothing new at last check."
+        else:
+            change = "Not checked yet — hit Check now."
+        items = "".join(
+            f"<li>{'🆕 ' if _norm_title(i['title']) in new_titles else ''}"
+            f"{('<a href='+chr(34)+e(i['link'])+chr(34)+'>'+e(i['title'])+'</a>') if i.get('link') else e(i['title'])}"
+            f"<div class=meta>{e(i['source'])} {e(i.get('published',''))}</div></li>"
+            for i in r["last_items"]) or "<li>No headlines yet.</li>"
+        cards.append(
+            f"<div class=card><h2>👁️ {e(r['topic'])}</h2>"
+            f"<div class=meta>last checked {checked} · {change}</div>"
+            f"<ul>{items}</ul>"
+            f"<form method=POST action=/watch/remove>"
+            f"<input type=hidden name=id value={r['id']}>"
+            f"<button type=submit>Stop watching</button></form></div>")
+    if not cards:
+        cards.append("<div class=card>No watches yet. Add one above — "
+                     "China, Bitcoin, a CVE, a company — and the elf "
+                     "tells you what changed, so you never re-read the "
+                     "same feed twice.</div>")
+    return ("<!doctype html><meta charset=utf-8><title>Watch elf — North Pole Post</title>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<style>body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding:16px 20px 40px}"
+            ".card{background:#fff8e7;color:#17301f;border-radius:14px;padding:14px 16px;margin:12px 0}"
+            "input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border-radius:10px;border:3px dashed #e63946;background:#fff8e7;color:#17301f}"
+            "button{background:#e63946;color:#fff;border:0;padding:10px 18px;font-size:16px;border-radius:999px;cursor:pointer;margin:8px 0}"
+            "a{color:#b3122e}.meta{font-size:13px;opacity:.75}li{margin:10px 0}</style>"
+            "<h1>👁️ Watch elf — what changed?</h1>"
+            "<p>Name a topic once. The elf remembers every headline it has "
+            "seen and only surfaces what's new. The 9 AM check-in includes "
+            "watch changes. <a style='color:#ffd166' href='/'>← North Pole Post</a> · "
+            "<a style='color:#ffd166' href='/world'>🌍 World elf</a></p>"
+            + (f"<div class=card><b>{e(msg)}</b></div>" if msg else "")
+            + "<div class=card><form method=POST action=/watch/add>"
+              "<label for=topic><b>Watch this topic</b></label>"
+              "<input id=topic name=topic placeholder=\"China · Bitcoin · CVE-2026 · Tesla\">"
+              "<button type=submit>👁️ Start watching</button></form>"
+              "<form method=POST action=/watch/check>"
+              "<button type=submit>🔄 Check all watches now</button></form></div>"
+            + "".join(cards))
+
+# ---------- ask intents: time / price (real answers, no note dumps) ----------
+_PLACE_TZ = {
+    "china": ("Beijing, China", "Asia/Shanghai"), "beijing": ("Beijing, China", "Asia/Shanghai"),
+    "shanghai": ("Shanghai, China", "Asia/Shanghai"), "hong kong": ("Hong Kong", "Asia/Hong_Kong"),
+    "taiwan": ("Taipei, Taiwan", "Asia/Taipei"), "japan": ("Tokyo, Japan", "Asia/Tokyo"),
+    "tokyo": ("Tokyo, Japan", "Asia/Tokyo"), "korea": ("Seoul, South Korea", "Asia/Seoul"),
+    "south korea": ("Seoul, South Korea", "Asia/Seoul"), "seoul": ("Seoul, South Korea", "Asia/Seoul"),
+    "india": ("New Delhi, India", "Asia/Kolkata"), "delhi": ("New Delhi, India", "Asia/Kolkata"),
+    "mumbai": ("Mumbai, India", "Asia/Kolkata"), "pakistan": ("Karachi, Pakistan", "Asia/Karachi"),
+    "bangladesh": ("Dhaka, Bangladesh", "Asia/Dhaka"), "singapore": ("Singapore", "Asia/Singapore"),
+    "thailand": ("Bangkok, Thailand", "Asia/Bangkok"), "bangkok": ("Bangkok, Thailand", "Asia/Bangkok"),
+    "vietnam": ("Ho Chi Minh City, Vietnam", "Asia/Ho_Chi_Minh"),
+    "indonesia": ("Jakarta, Indonesia", "Asia/Jakarta"), "jakarta": ("Jakarta, Indonesia", "Asia/Jakarta"),
+    "malaysia": ("Kuala Lumpur, Malaysia", "Asia/Kuala_Lumpur"),
+    "philippines": ("Manila, Philippines", "Asia/Manila"), "manila": ("Manila, Philippines", "Asia/Manila"),
+    "dubai": ("Dubai, UAE", "Asia/Dubai"), "uae": ("Dubai, UAE", "Asia/Dubai"),
+    "saudi arabia": ("Riyadh, Saudi Arabia", "Asia/Riyadh"), "israel": ("Jerusalem, Israel", "Asia/Jerusalem"),
+    "turkey": ("Istanbul, Turkey", "Europe/Istanbul"), "istanbul": ("Istanbul, Turkey", "Europe/Istanbul"),
+    "russia": ("Moscow, Russia", "Europe/Moscow"), "moscow": ("Moscow, Russia", "Europe/Moscow"),
+    "uk": ("London, UK", "Europe/London"), "united kingdom": ("London, UK", "Europe/London"),
+    "england": ("London, UK", "Europe/London"), "london": ("London, UK", "Europe/London"),
+    "ireland": ("Dublin, Ireland", "Europe/Dublin"), "france": ("Paris, France", "Europe/Paris"),
+    "paris": ("Paris, France", "Europe/Paris"), "germany": ("Berlin, Germany", "Europe/Berlin"),
+    "berlin": ("Berlin, Germany", "Europe/Berlin"), "spain": ("Madrid, Spain", "Europe/Madrid"),
+    "italy": ("Rome, Italy", "Europe/Rome"), "rome": ("Rome, Italy", "Europe/Rome"),
+    "netherlands": ("Amsterdam, Netherlands", "Europe/Amsterdam"),
+    "switzerland": ("Zurich, Switzerland", "Europe/Zurich"),
+    "ukraine": ("Kyiv, Ukraine", "Europe/Kyiv"), "poland": ("Warsaw, Poland", "Europe/Warsaw"),
+    "egypt": ("Cairo, Egypt", "Africa/Cairo"), "cairo": ("Cairo, Egypt", "Africa/Cairo"),
+    "nigeria": ("Lagos, Nigeria", "Africa/Lagos"), "lagos": ("Lagos, Nigeria", "Africa/Lagos"),
+    "south africa": ("Johannesburg, South Africa", "Africa/Johannesburg"),
+    "kenya": ("Nairobi, Kenya", "Africa/Nairobi"),
+    "australia": ("Sydney, Australia", "Australia/Sydney"), "sydney": ("Sydney, Australia", "Australia/Sydney"),
+    "new zealand": ("Auckland, New Zealand", "Pacific/Auckland"),
+    "brazil": ("Sao Paulo, Brazil", "America/Sao_Paulo"), "sao paulo": ("Sao Paulo, Brazil", "America/Sao_Paulo"),
+    "argentina": ("Buenos Aires, Argentina", "America/Argentina/Buenos_Aires"),
+    "chile": ("Santiago, Chile", "America/Santiago"), "colombia": ("Bogota, Colombia", "America/Bogota"),
+    "peru": ("Lima, Peru", "America/Lima"), "mexico": ("Mexico City, Mexico", "America/Mexico_City"),
+    "mexico city": ("Mexico City, Mexico", "America/Mexico_City"),
+    "canada": ("Toronto, Canada", "America/Toronto"), "toronto": ("Toronto, Canada", "America/Toronto"),
+    "vancouver": ("Vancouver, Canada", "America/Vancouver"),
+    "new york": ("New York, USA", "America/New_York"), "miami": ("Miami, USA", "America/New_York"),
+    "florida": ("Florida, USA", "America/New_York"), "atlanta": ("Atlanta, USA", "America/New_York"),
+    "chicago": ("Chicago, USA", "America/Chicago"), "texas": ("Texas, USA", "America/Chicago"),
+    "houston": ("Houston, USA", "America/Chicago"), "dallas": ("Dallas, USA", "America/Chicago"),
+    "denver": ("Denver, USA", "America/Denver"), "phoenix": ("Phoenix, USA", "America/Phoenix"),
+    "los angeles": ("Los Angeles, USA", "America/Los_Angeles"),
+    "california": ("California, USA", "America/Los_Angeles"),
+    "san francisco": ("San Francisco, USA", "America/Los_Angeles"),
+    "seattle": ("Seattle, USA", "America/Los_Angeles"),
+    "hawaii": ("Honolulu, Hawaii", "Pacific/Honolulu"), "alaska": ("Anchorage, Alaska", "America/Anchorage"),
+    "usa": ("New York, USA (Eastern)", "America/New_York"),
+    "united states": ("New York, USA (Eastern)", "America/New_York"),
+    "america": ("New York, USA (Eastern)", "America/New_York"),
+}
+
+def time_in_place(question_low):
+    """'What time is it in China?' -> real local time. None if no match."""
+    m = re.search(r"\b(?:time|date|day|clock)\b.*?\bin\s+([a-z][a-z .'-]{1,40}?)[?.!]*$", question_low)
+    if not m:
+        m = re.search(r"^([a-z][a-z .'-]{1,40}?)\s+(?:time|date)\b", question_low)
+    if not m:
+        return None
+    place = m.group(1).strip().strip(".")
+    hit = _PLACE_TZ.get(place)
+    if not hit:  # longest known place contained in the phrase
+        for name in sorted(_PLACE_TZ, key=len, reverse=True):
+            if re.search(r"\b" + re.escape(name) + r"\b", place):
+                hit = _PLACE_TZ[name]; break
+    if not hit:
+        return ("unknown", place)
+    label, tz = hit
+    try:
+        from zoneinfo import ZoneInfo
+        from datetime import datetime
+        now = datetime.now(ZoneInfo(tz))
+        et = datetime.now(ZoneInfo("America/New_York"))
+        return ("ok", f"🕐 {label}: {now.strftime('%A, %B %d, %Y — %I:%M %p')} {now.tzname()} "
+                      f"(UTC{now.strftime('%z')[:3]}:{now.strftime('%z')[3:]}). "
+                      f"For comparison, New York is {et.strftime('%I:%M %p')} {et.tzname()}.")
+    except Exception as e:
+        log("time_in_place failed:", e)
+        return ("unknown", place)
+
+_CRYPTO = {"bitcoin": "BTC", "btc": "BTC", "ethereum": "ETH", "eth": "ETH",
+           "solana": "SOL", "sol": "SOL"}
+
+def crypto_price(question_low):
+    if not re.search(r"\b(price|worth|cost|trading|how much)\b", question_low):
+        return None
+    wanted = [sym for name, sym in _CRYPTO.items()
+              if re.search(r"\b" + name + r"\b", question_low)]
+    if not wanted:
+        return None
+    rows = [i for i in _markets() if i["title"].split(" ")[0] in set(wanted)]
+    if not rows:
+        return "Price feed unavailable right now (CoinGecko, fail-soft). Try again in a minute."
+    return "💰 " + "\n💰 ".join(i["title"] + " (CoinGecko, live)" for i in rows)
+
+CONTINENTS = ["Asia", "North America", "Europe", "Africa",
+              "South America", "Oceania", "Middle East"]
+
+def continent_buttons():
+    return ("<div class=card><b>🌍 News by continent</b><div>"
+            + "".join(f"<a href='/ask?q={quote(c + ' news')}'><button type=button>{c}</button></a>"
+                      for c in CONTINENTS)
+            + "</div><div class=meta>Tap one for that region's latest headlines, "
+              "or ask about any place/topic.</div></div>")
+
 # ---------- ask the elf ----------
 def ask_elf(question):
     """Answer with live context: notes/tasks, world feed, GitHub — routed
@@ -698,10 +1090,50 @@ def ask_elf(question):
         return {"ok": False, "error": "Ask me something — e.g. What are my open tasks?"}
     low = q.lower()
     sources, parts = [], []
+    # Time/date in a place, crypto price: direct real answers first.
+    t = time_in_place(low)
+    if t and t[0] == "ok":
+        parts.append(t[1]); sources.append("timezone database (zoneinfo)")
+    elif t and t[0] == "unknown":
+        parts.append(f"I don't have a timezone for '{t[1]}' yet. Try a major city or country — "
+                     "China, London, Tokyo, Dubai, Sydney — or tap a continent below for news.")
+        sources.append("timezone database (zoneinfo)")
+    if not parts:
+        cp = crypto_price(low)
+        if cp:
+            parts.append(cp); sources.append("CoinGecko live price")
+    # Watch elf commands through Ask: "watch China", "what changed?",
+    # "my watches", "stop watching Bitcoin".
+    m_add = re.match(r"(?:please\s+)?(?:start\s+)?watch(?:ing)?\s+(.+?)[?.!]*$", low)
+    m_stop = re.match(r"(?:stop\s+watching|unwatch|remove\s+watch)\s+(.+?)[?.!]*$", low)
+    if m_stop:
+        topic = m_stop.group(1).strip()
+        hit = [r for r in list_watches() if r["topic"].lower() == topic]
+        if hit and remove_watch(hit[0]["id"]):
+            parts.append(f"Stopped watching {hit[0]['topic']}.")
+        else:
+            parts.append(f"Not watching '{topic}'. Current watches: "
+                         + (", ".join(r["topic"] for r in list_watches()) or "none"))
+        sources.append("watch elf (/watch)")
+    elif m_add and not re.search(r"\b(list|changed|new)\b", low):
+        topic = q[m_add.start(1):m_add.end(1)].strip()
+        wid, msg = add_watch(topic)
+        if wid:
+            row = [r for r in list_watches() if r["id"] == wid][0]
+            res = check_watch(row)
+            top = "\n".join(f"• {i['title']} ({i['source']})" for i in res["items"][:5])
+            parts.append(msg + ("\nLatest:\n" + top if top else "\nNo headlines found yet.")
+                         + "\nAsk 'what changed?' anytime, or see /watch.")
+        else:
+            parts.append(msg)
+        sources.append("watch elf (/watch) + topic news search")
+    elif re.search(r"\b(what changed|what'?s new|my watches|watch list|watching)\b", low):
+        parts.append(watch_changes_text(check_all_watches()))
+        sources.append("watch elf (/watch) — headline diff vs last check")
     wants_tasks = bool(re.search(r"\b(task|todo|to-do|open|next stitch|brief|remind|due|today)\b", low))
     wants_world = bool(re.search(r"\b(world|news|happening|market|bitcoin|btc|eth|crypto|quake|earthquake|cyber|threat|headline)\b", low))
     wants_github = bool(re.search(r"\b(github|repo|repos|stars|profile)\b", low))
-    if wants_tasks:
+    if not parts and wants_tasks:
         notes = [n for n in list_notes(limit=40) if not n["done"]]
         tasks = [n for n in notes if n["kind"] in ("task", "reminder")]
         lines = [f"- #{n['id']} [{n['kind']}] {n['text']}" + (f" (due {n['due']})" if n["due"] else "")
@@ -713,7 +1145,7 @@ def ask_elf(question):
         except Exception as e:
             log("ask next_stitch skipped:", e)
         sources.append("your notes/tasks")
-    if wants_world:
+    if not parts and wants_world:
         try:
             stop = {"what","whats","is","are","the","news","happening","focus","on","about",
                     "latest","tell","me","in","world","today","show","give","any","update","updates"}
@@ -739,7 +1171,7 @@ def ask_elf(question):
                 sources.append("live world feed (BBC/USGS/CISA/CoinGecko)")
         except Exception as e:
             log("ask world skipped:", e)
-    if wants_github:
+    if not parts and wants_github:
         try:
             gh = github_profile()
             if gh.get("connected"):
@@ -752,6 +1184,13 @@ def ask_elf(question):
             log("ask github skipped:", e)
     if not parts:
         ans, via = ask(q if q.endswith("?") else q + "?")
+        if ans.startswith("Nothing matching"):
+            ans = ("I can't answer that yet — plainly, I don't have it. "
+                   "What I can do right now: your open tasks, news on any "
+                   "topic or continent (buttons below), time in a place "
+                   "('What time is it in China?'), Bitcoin/ETH/SOL price, "
+                   "and watching a topic for changes ('watch China').")
+            via = "rules"
         parts.append(ans)
         sources.append("your notes")
         via_label = via
@@ -795,7 +1234,7 @@ def ask_page(question):
             "<h1>🧝 Ask the elf</h1>"
             "<form method=GET action=/ask><input name=q placeholder=\"What are my open tasks? What's happening in the world?\">"
             "<button type=submit>Ask the elf</button></form>"
-            + body +
+            + continent_buttons() + body +
             "<p><a href='/'>← North Pole Post</a> · <a href='/world'>🌍 World elf</a></p>")
 
 
@@ -809,7 +1248,7 @@ def status():
                          "cardwall publish/read-back", "voice in/out (browser)",
                          "scheduled elf check-in (Sprites automation)",
                          "multi-connector brain (lights up if a model connector is granted)", "picture card /card.svg", "little video /video + /demo.mp4", "browser voice call to the elf (real phone call needs Twilio account+number, not faked)",
-                         "/api/evidence checkable claims", "world elf /world + /api/world (live BBC/USGS/CISA/CoinGecko public feeds)", "ask the elf /ask?q= (server-side, notes+world+GitHub, topic news search per question)"],
+                         "/api/evidence checkable claims", "world elf /world + /api/world (live BBC/USGS/CISA/CoinGecko public feeds)", "ask the elf /ask?q= (server-side, notes+world+GitHub, topic news search per question)", "watch elf /watch + /api/watch (topic watches stored on disk, headline diff = what changed since last check, in 9am check-in)", "Santa mood globe (server-rendered SVG, mood from counted headline signals, counts shown)"],
             "evidence": ev}
 
 def elf_checkin():
@@ -909,12 +1348,22 @@ button:disabled{opacity:.6}
 <div class=lights id=l></div>
 <h1>🎄 North Pole Post</h1>
 <p>Your personal filing elf on a Fly.io Sprite. Drop a thought — I file it, remind you, answer from your notes, brief you, show your live GitHub through the Sprites connector, and knit your notes into a gloriously ugly sweater. Keys never touch the Sprite.</p>
-<p><b>Try:</b> Ask the elf · <a href="/world" style="color:#ffd166">World elf</a> · Knit a sweater · Live evidence</p>
+<p><b>Try:</b> Ask the elf · <a href="/watch" style="color:#ffd166">Watch elf — what changed?</a> · <a href="/world" style="color:#ffd166">World elf</a> · Knit a sweater · Live evidence</p>
+__SANTA__
+<div class=card><b>👁️ Watch elf</b> — name a topic once (China, Bitcoin, a CVE, a company). The elf remembers every headline it has seen and only tells you what's NEW since last check. Included in the 9 AM check-in.
+<form method=POST action=/watch/add>
+<label for=watch_topic>Watch this topic</label><input id=watch_topic name=topic placeholder="China · Bitcoin · CVE-2026 · Tesla">
+<button type=submit>👁️ Start watching</button>
+<a href="/watch"><button type=button>What changed?</button></a>
+</form></div>
 <div class=card><b>🧝 Ask the elf</b> — answers from your notes, open tasks, live world feed, and GitHub. Ask about a place or topic and it pulls that news specifically.
 <form method=GET action=/ask>
 <label for=ask_q>Your question</label><input id=ask_q name=q autofocus placeholder="What are my open tasks? What's happening in China? What's the next stitch?">
 <button type=submit>🧝 Ask the elf</button>
-</form></div>
+</form>
+<div class=meta>News by continent:
+<a href="/ask?q=Asia+news">Asia</a> · <a href="/ask?q=North+America+news">North America</a> · <a href="/ask?q=Europe+news">Europe</a> · <a href="/ask?q=Africa+news">Africa</a> · <a href="/ask?q=South+America+news">South America</a> · <a href="/ask?q=Oceania+news">Oceania</a> · <a href="/ask?q=Middle+East+news">Middle East</a>
+<br>Try: "What time is it in China?" · "Bitcoin price" · "watch China" · "what changed?"</div></div>
 __HOME_SUMMARY__
 <div id=gh></div>
 <textarea id=t rows=3 placeholder="Remind me to call Sam tomorrow #family&#10;Idea: hot chocolate machine for the workshop&#10;What did I say about the gift list?"></textarea>
@@ -1098,7 +1547,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query)
         if u.path == "/":
-            body = PAGE.replace("__HOME_SUMMARY__", home_summary()).encode()
+            body = PAGE.replace("__HOME_SUMMARY__", home_summary()).replace("__SANTA__", santa_block()).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -1167,7 +1616,21 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
             self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         elif u.path == "/api/world":
-            self.send_json(world_events(force=q.get("force",[""])[0]=="1"))
+            d = world_events(force=q.get("force",[""])[0]=="1")
+            d = dict(d); d["santa"] = santa_mood(d)
+            self.send_json(d)
+        elif u.path == "/watch":
+            body = watch_page(q.get("msg", [""])[0][:200]).encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        elif u.path == "/api/watch":
+            if q.get("check", [""])[0] == "1":
+                res = check_all_watches()
+                self.send_json({"ok": True, "watches": res,
+                                "changes": watch_changes_text(res)})
+            else:
+                self.send_json({"ok": True, "watches": list_watches()})
         elif u.path == "/ask":
             body = ask_page(q.get("q", [""])[0]).encode()
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1179,12 +1642,48 @@ class H(BaseHTTPRequestHandler):
             self.send_json({"box": box_search(q.get("q", [""])[0])})
         else:
             self.send_json({"error": "not found"}, 404)
+    def redirect(self, path):
+        self.send_response(303)
+        self.send_header("Location", path)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
     def do_POST(self):
         u = urlparse(self.path)
-        try:
-            payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        except Exception:
-            payload = {}
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or ""):
+            payload = {k: v[0] for k, v in parse_qs(raw.decode("utf-8", "replace")).items()}
+        else:
+            try:
+                payload = json.loads(raw or b"{}")
+            except Exception:
+                payload = {}
+        if u.path == "/watch/add":
+            wid, msg = add_watch(payload.get("topic") or "")
+            if wid:
+                row = [r for r in list_watches() if r["id"] == wid][0]
+                try:
+                    res = check_watch(row)
+                    msg += f" Baseline: {len(res['items'])} headline(s) on file."
+                except Exception as e:
+                    log("watch first check failed:", e)
+            return self.redirect("/watch?msg=" + quote(msg))
+        elif u.path == "/watch/check":
+            res = check_all_watches()
+            total_new = sum(len(r["new"]) for r in res)
+            return self.redirect("/watch?msg=" + quote(
+                f"Checked {len(res)} watch(es): {total_new} new headline(s) since last check."))
+        elif u.path == "/watch/remove":
+            try:
+                remove_watch(int(payload.get("id") or 0))
+            except Exception:
+                pass
+            return self.redirect("/watch?msg=" + quote("Watch removed."))
+        elif u.path == "/api/watch":
+            wid, msg = add_watch(payload.get("topic") or "")
+            if not wid:
+                return self.send_json({"ok": False, "error": msg}, 400)
+            row = [r for r in list_watches() if r["id"] == wid][0]
+            return self.send_json({"ok": True, "msg": msg, "watch": check_watch(row)})
         if u.path == "/api/note":
             text = (payload.get("text") or "").strip()[:500]
             if not text:
