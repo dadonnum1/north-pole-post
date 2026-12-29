@@ -5,7 +5,7 @@ Hack-mas 2026 (Dec 26, 2026 – Jan 1, 2027).
 
 Drop it a thought — a task, a reminder, an idea, a question. It files it,
 remembers it on its Sprite disk, answers from your notes, gives you a
-daily brief, shows your live GitHub profile/repos, knits your notes into
+daily brief, shows GitHub connector proof (agent repo only), knits your notes into
 a gloriously ugly procedural sweater, publishes that sweater + brief
 to a GitHub issue cardwall, and does real work: your tasks become
 tracked GitHub issues and close when you mark them done. Voice in/out
@@ -32,7 +32,7 @@ Fly's connector docs, Dec 28, 2026). Each connection returns a
 `gateway_base_url`; calls go there with no `Authorization` header.
 
 - **GitHub connector** (the live one, authorized Dec 28, 2026) — profile,
-  repos and stars on the home page (`/api/github`), sweater cardwall
+  agent repo + connector proof on the home page (`/api/github`, no personal repo list), sweater cardwall
   publish + read-back (`/api/publish`, `/api/cardwall`) as GitHub issues
   on this repo. No `Authorization` header ever leaves the Sprite.
 - **OpenRouter connector** — the brain: polishes briefs, answers questions
@@ -71,7 +71,7 @@ next to `app.py` on the Sprite's disk.
 - `POST /api/done {"id": 1}`
 - `GET /api/connectors` — connectors this Sprite can use
 - `GET /api/box/search?q=invoice` — Box search through the connector
-- `GET /api/github` — live GitHub profile + repos via connector
+- `GET /api/github` — GitHub connector proof + agent repo only via connector
 - `POST /api/sweater {"text": "..."}` — knit a deterministic ugly sweater SVG (empty text = knit latest notes)
 - `GET /sweater.svg?msg=...` — the sweater as a standalone image
 - `POST /api/publish {"text": "..."}` — publish sweater + brief as a GitHub issue via connector
@@ -90,7 +90,7 @@ brief, notes list, mark-done, connectors endpoint (empty off-Sprite),
 Box search returning null without a connector, and a slow-connector
 simulation proving posting caps at ~6s and the note still saves.
 
-Verified on the live Sprite Dec 28, 2026: GitHub connector profile/repos,
+Verified on the live Sprite Dec 28, 2026: GitHub connector proof/agent repo,
 sweater generation, cardwall publish + read-back (see repo issues).
 Mock-gateway tests also cover every GitHub path locally, including the
 no-Authorization-header property.
@@ -108,7 +108,7 @@ briefs and answers run on local rules until one is granted.
 - **Public status page** — `/status` + `/api/status`: uptime, feature
   list, live evidence. Every claim fetched live.
 - **Sweater from your GitHub** — `GET /api/sweater-github` knits your
-  live profile (login, repos, stars) into the sweater.
+  live agent-repo proof into the sweater.
 - **Multi-connector brain** — briefs/answers automatically use any
   granted model connector (OpenRouter/OpenAI/Gemini/Ollama/Meta/Mistral/
   Claude/Anthropic…), OpenAI-compatible or Anthropic Messages shape.
