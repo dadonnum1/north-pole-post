@@ -1153,19 +1153,19 @@ button{background:#e63946;color:#fff;border:0;padding:10px 18px;font-size:16px;b
 .meta{font-size:13px;opacity:.8}
 small{opacity:.8}
 label{display:block;font-weight:bold;margin:10px 0 4px}
-#game_result{margin-top:12px;padding:12px;border-radius:10px;background:#0b3d2e;color:#fff8e7;white-space:pre-wrap;display:none}
-#game_result.err{background:#7a1020}
 button:disabled{opacity:.6}
 </style>
 <div class=lights id=l></div>
 <h1>🎄 North Pole Post</h1>
 <p>Your personal filing elf on a Fly.io Sprite. Drop a thought — I file it, remind you, answer from your notes, brief you, show your live GitHub through the Sprites connector, and knit your notes into a gloriously ugly sweater. Keys never touch the Sprite.</p>
-<div id=gh></div>
-<div class=card><b>🧝 Ask the elf</b> — answers from your notes, open tasks, live world feed, and GitHub.
+<p><b>Try:</b> Ask the elf · <a href="/world" style="color:#ffd166">World elf</a> · Knit a sweater · Live evidence</p>
+<div class=card><b>🧝 Ask the elf</b> — answers from your notes, open tasks, live world feed, and GitHub. Ask about a place or topic and it pulls that news specifically.
 <form method=GET action=/ask>
-<label for=ask_q>Your question</label><input id=ask_q name=q placeholder="What are my open tasks? What's the next stitch? What's happening in the world?">
+<label for=ask_q>Your question</label><input id=ask_q name=q autofocus placeholder="What are my open tasks? What's happening in China? What's the next stitch?">
 <button type=submit>🧝 Ask the elf</button>
 </form></div>
+__HOME_SUMMARY__
+<div id=gh></div>
 <textarea id=t rows=3 placeholder="Remind me to call Sam tomorrow #family&#10;Idea: hot chocolate machine for the workshop&#10;What did I say about the gift list?"></textarea>
 <p>
   <button onclick=send()>Post it 📬</button>
@@ -1227,12 +1227,13 @@ async function brief(){
 }
 async function loadNotes(){
   try{
-    const r=await j('/api/notes');
+    const [r,wall]=await Promise.all([j('/api/notes'),j('/api/cardwall').catch(()=>({}))]);
+    const repo=wall.repo||'dadonnum1/north-pole-post';
     notes.innerHTML=(r.notes||[]).map(n=>
       '<div class="note'+(n.done?' done':'')+'"><b>#'+n.id+'</b> '+esc(n.text)+
       '<div class=meta>'+esc(n.kind)+(n.due?' · due '+esc(n.due):'')+
       (n.tags?' · #'+esc(n.tags.replace(/,/g,' #')):'')+
-      (n.gh_issue?' · <a href="https://github.com/dadonnum1/north-pole-post/issues/'+n.gh_issue+'">issue #'+n.gh_issue+'</a>':'')+
+      (n.gh_issue?' · <a href="https://github.com/'+repo+'/issues/'+n.gh_issue+'">issue #'+n.gh_issue+'</a>':'')+
       (n.done?'':' · <a href="#" onclick="doneNote('+n.id+');return false">done</a>')+
       '</div></div>').join('')||'<div class=card>No notes yet.</div>';
   }catch(e){show('Error: '+e)}
@@ -1329,23 +1330,29 @@ function callElf(){
       const u=new SpeechSynthesisUtterance(ans.replace(/[#*]/g,''));u.onend=()=>{if(calling)listen()};speechSynthesis.speak(u)};
     rec.onerror=e=>{if(calling)show('📞 Call error: '+e.error)};rec.start()}
 }
-window.gameElf=async function(){
-  const box=document.getElementById('game_result'),btn=document.getElementById('game_btn');
-  box.style.display='block';box.className='';box.textContent='♟️ Naming the game…';
-  btn.disabled=true;btn.textContent='♟️ Working…';
-  box.scrollIntoView({behavior:'smooth',block:'nearest'});
-  try{const r=await j('/api/game',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-    situation:g_situation.value,players:g_players.value,your_moves:g_your.value,
-    their_moves:g_their.value,payoffs:g_pay.value,outside_option:g_out.value,
-    unique_asset:g_unique.value,conceal:g_conceal.value,ask:g_ask.value,floor_price:g_floorprice.value})});
-    if(r.ok){box.textContent=r.text}else{box.className='err';box.textContent='Game elf error: '+(r.error||'unknown')+'\\nTry payoffs like 90,20; 50,40'}}
-  catch(e){box.className='err';box.textContent='Error: '+e+' — check connection and tap again.'}
-  btn.disabled=false;btn.textContent='♟️ Name the game + find my floor';
-  box.scrollIntoView({behavior:'smooth',block:'nearest'});
-}
+// game form posts to /game (server-rendered); no game JS needed
 [loadNotes,loadGithub,loadCardwall,evidence].forEach(f=>{try{f()}catch(e){console.error(e)}});
 </script>
 """
+
+def home_summary():
+    """Server-rendered first paint: useful before any JS runs."""
+    try:
+        notes=[n for n in list_notes(limit=40) if not n["done"]]
+        tasks=[n for n in notes if n["kind"] in ("task","reminder")]
+        e=html_escape
+        if tasks:
+            t=tasks[0]
+            stitch=f"🧵 <b>Next stitch:</b> {e(t['text'])}" + (f" <span class=meta>(due {e(str(t['due']))})</span>" if t.get("due") else "")
+        else:
+            stitch="🧵 <b>Next stitch:</b> drop me a thought and I'll file it — workshop is quiet."
+        recent="".join(f"<div>#{n['id']} {e(n['text'][:120])} <span class=meta>({e(n['kind'])})</span></div>" for n in notes[:3])
+        return (f"<div class=card>{stitch}<div class=meta>{len(tasks)} open task(s)/reminder(s) · {len(notes)} open note(s)</div>"
+                + (f"<div style='margin-top:8px'><b>Latest filed:</b>{recent}</div>" if recent else "")
+                + "</div>")
+    except Exception as ex:
+        log("home_summary skipped:", ex)
+        return "<div class=card>🧵 <b>Next stitch:</b> ask the elf above — notes load below.</div>"
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -1359,7 +1366,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query)
         if u.path == "/":
-            body = PAGE.encode()
+            body = PAGE.replace("__HOME_SUMMARY__", home_summary()).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
