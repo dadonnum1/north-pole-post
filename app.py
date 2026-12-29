@@ -1074,11 +1074,11 @@ CONTINENTS = ["Asia", "North America", "Europe", "Africa",
               "South America", "Oceania", "Middle East"]
 
 def continent_buttons():
-    return ("<div class=card><b>🌍 News by continent</b><div>"
+    return ("<div class=card><b>🧝 News elf</b><div>Before I get on Santa's sleigh "
+            "I check what's coming my way. Pick a part of the world:</div><div>"
             + "".join(f"<a href='/ask?q={quote(c + ' news')}'><button type=button>{c}</button></a>"
                       for c in CONTINENTS)
-            + "</div><div class=meta>Tap one for that region's latest headlines, "
-              "or ask about any place/topic.</div></div>")
+            + "</div><div class=meta>Tap one for that region's latest headlines.</div></div>")
 
 # ---------- ask the elf ----------
 def ask_elf(question):
@@ -1215,7 +1215,7 @@ def ask_page(question):
     e = html_escape
     r = ask_elf(question)
     if not r.get("ok"):
-        body = f"<div class=card><h2>🧝 Ask the elf</h2><p>{e(r['error'])}</p></div>"
+        body = f"<div class=card><h2>🧝 News elf</h2><p>{e(r['error'])}</p></div>"
     else:
         src = ", ".join(r["sources"]) or "your notes"
         via = "model connector" if r["via"] != "rules" else "local rules (no model connector granted)"
@@ -1224,16 +1224,13 @@ def ask_page(question):
                 f"<div class=meta>Answered from: {e(src)} · via {e(via)}"
                 + (f" · saved as note #{r['saved_note_id']}" if r.get("saved_note_id") else "")
                 + "</div></div>")
-    return ("<!doctype html><meta charset=utf-8><title>Ask the elf — North Pole Post</title>"
+    return ("<!doctype html><meta charset=utf-8><title>News elf — North Pole Post</title>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
             "<style>body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding:16px 20px 40px}"
             ".card{background:#fff8e7;color:#17301f;border-radius:14px;padding:14px 16px;margin:12px 0}"
-            "input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border-radius:10px;border:3px dashed #e63946;background:#fff8e7;color:#17301f}"
-            "button{background:#e63946;color:#fff;border:0;padding:10px 18px;font-size:16px;border-radius:999px;cursor:pointer;margin:8px 0}"
+            "button{background:#e63946;color:#fff;border:0;padding:10px 18px;font-size:16px;border-radius:999px;cursor:pointer;margin:8px 8px 8px 0}"
             "a{color:#ffd166}.meta{font-size:13px;opacity:.75}pre{white-space:pre-wrap;font-family:Georgia,serif}</style>"
-            "<h1>🧝 Ask the elf</h1>"
-            "<form method=GET action=/ask><input name=q placeholder=\"What are my open tasks? What's happening in the world?\">"
-            "<button type=submit>Ask the elf</button></form>"
+            "<h1>🧝 News elf</h1>"
             + continent_buttons() + body +
             "<p><a href='/'>← North Pole Post</a> · <a href='/world'>🌍 World elf</a></p>")
 
@@ -1248,7 +1245,7 @@ def status():
                          "cardwall publish/read-back", "voice in/out (browser)",
                          "scheduled elf check-in (Sprites automation)",
                          "multi-connector brain (lights up if a model connector is granted)", "picture card /card.svg", "little video /video + /demo.mp4", "browser voice call to the elf (real phone call needs Twilio account+number, not faked)",
-                         "/api/evidence checkable claims", "world elf /world + /api/world (live BBC/USGS/CISA/CoinGecko public feeds)", "ask the elf /ask?q= (server-side, notes+world+GitHub, topic news search per question)", "watch elf /watch + /api/watch (topic watches stored on disk, headline diff = what changed since last check, in 9am check-in)", "Santa mood globe (server-rendered SVG, mood from counted headline signals, counts shown)"],
+                         "/api/evidence checkable claims", "world elf /world + /api/world (live BBC/USGS/CISA/CoinGecko public feeds)", "news elf continent buttons (Asia/North America/Europe/Africa/South America/Oceania/Middle East headlines)", "watch elf /watch + /api/watch (topic watches stored on disk, headline diff = what changed since last check, in 9am check-in)", "Santa mood globe (server-rendered SVG, mood from counted headline signals, counts shown)"],
             "evidence": ev}
 
 def elf_checkin():
@@ -1348,7 +1345,7 @@ button:disabled{opacity:.6}
 <div class=lights id=l></div>
 <h1>🎄 North Pole Post</h1>
 <p>Your personal filing elf on a Fly.io Sprite. Drop a thought — I file it, remind you, answer from your notes, brief you, show your live GitHub through the Sprites connector, and knit your notes into a gloriously ugly sweater. Keys never touch the Sprite.</p>
-<p><b>Try:</b> Ask the elf · <a href="/watch" style="color:#ffd166">Watch elf — what changed?</a> · <a href="/world" style="color:#ffd166">World elf</a> · Knit a sweater · Live evidence</p>
+<p><b>Try:</b> News by continent · <a href="/watch" style="color:#ffd166">Watch elf — what changed?</a> · <a href="/world" style="color:#ffd166">World elf</a> · Knit a sweater · Live evidence</p>
 __SANTA__
 <div class=card><b>👁️ Watch elf</b> — name a topic once (China, Bitcoin, a CVE, a company). The elf remembers every headline it has seen and only tells you what's NEW since last check. Included in the 9 AM check-in.
 <form method=POST action=/watch/add>
@@ -1356,14 +1353,8 @@ __SANTA__
 <button type=submit>👁️ Start watching</button>
 <a href="/watch"><button type=button>What changed?</button></a>
 </form></div>
-<div class=card><b>🧝 Ask the elf</b> — answers from your notes, open tasks, live world feed, and GitHub. Ask about a place or topic and it pulls that news specifically.
-<form method=GET action=/ask>
-<label for=ask_q>Your question</label><input id=ask_q name=q autofocus placeholder="What are my open tasks? What's happening in China? What's the next stitch?">
-<button type=submit>🧝 Ask the elf</button>
-</form>
-<div class=meta>News by continent:
-<a href="/ask?q=Asia+news">Asia</a> · <a href="/ask?q=North+America+news">North America</a> · <a href="/ask?q=Europe+news">Europe</a> · <a href="/ask?q=Africa+news">Africa</a> · <a href="/ask?q=South+America+news">South America</a> · <a href="/ask?q=Oceania+news">Oceania</a> · <a href="/ask?q=Middle+East+news">Middle East</a>
-<br>Try: "What time is it in China?" · "Bitcoin price" · "watch China" · "what changed?"</div></div>
+<div class=card><b>🧝 News elf</b><br>Before I get on Santa's sleigh I check what's coming my way. Pick a part of the world:
+<p><a href="/ask?q=Asia+news"><button type=button>Asia</button></a><a href="/ask?q=North+America+news"><button type=button>North America</button></a><a href="/ask?q=Europe+news"><button type=button>Europe</button></a><a href="/ask?q=Africa+news"><button type=button>Africa</button></a><a href="/ask?q=South+America+news"><button type=button>South America</button></a><a href="/ask?q=Oceania+news"><button type=button>Oceania</button></a><a href="/ask?q=Middle+East+news"><button type=button>Middle East</button></a></p></div>
 __HOME_SUMMARY__
 <div id=gh></div>
 <textarea id=t rows=3 placeholder="Remind me to call Sam tomorrow #family&#10;Idea: hot chocolate machine for the workshop&#10;What did I say about the gift list?"></textarea>
@@ -1533,7 +1524,7 @@ def home_summary():
                 + "</div>")
     except Exception as ex:
         log("home_summary skipped:", ex)
-        return "<div class=card>🧵 <b>Next stitch:</b> ask the elf above — notes load below.</div>"
+        return "<div class=card>🧵 <b>Next stitch:</b> pick a continent above for news — notes load below.</div>"
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
