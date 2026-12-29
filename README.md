@@ -13,6 +13,11 @@ in the browser. All through Sprites connectors.
 
 Live: https://north-pole-post-cajy7.sprites.app
 
+Ask the elf is the first card on the home page (autofocused): ask about
+open tasks, the next stitch, or a place/topic and it pulls that news
+specifically. The home page server-renders your next stitch + latest
+filed notes before any JavaScript runs.
+
 ## Why Sprites + connectors
 
 The agent runs on a Sprite (hardware-isolated Linux, disk survives sleep).
