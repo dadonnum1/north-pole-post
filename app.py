@@ -913,6 +913,139 @@ def world_page():
             "Theory of Games and Economic Behavior, applied to the news.</p>")
 
 
+def topic_news(topic, limit=8):
+    """Specific news per question: Google News RSS search (keyless),
+    Bing News RSS fallback, plus matching items from world feeds."""
+    items = _rss("https://news.google.com/rss/search?q=" + quote(topic) +
+                 "&hl=en-US&gl=US&ceid=US:en", "Google News", limit)
+    if not items:
+        items = _rss("https://www.bing.com/news/search?q=" + quote(topic) +
+                     "&format=rss", "Bing News", limit)
+    seen = {i["title"].lower() for i in items}
+    try:
+        d = world_events()
+        words = [w for w in re.findall(r"[a-z0-9]+", topic.lower()) if len(w) > 2]
+        for sec in d["sections"].values():
+            for it in sec:
+                if it["title"].lower() not in seen and any(w in it["title"].lower() for w in words):
+                    items.append(it); seen.add(it["title"].lower())
+    except Exception as e:
+        log("topic world filter skipped:", e)
+    for it in items:
+        it.setdefault("game", game_read(it["title"]))
+    return items[:limit]
+
+# ---------- ask the elf ----------
+def ask_elf(question):
+    """Answer with live context: notes/tasks, world feed, GitHub — routed
+    by what the question is about. Source labeled rules vs model.
+    Q&A saved as a note so the elf remembers being asked."""
+    q = (question or "").strip()[:500]
+    if not q:
+        return {"ok": False, "error": "Ask me something — e.g. What are my open tasks?"}
+    low = q.lower()
+    sources, parts = [], []
+    wants_tasks = bool(re.search(r"\b(task|todo|to-do|open|next stitch|brief|remind|due|today)\b", low))
+    wants_world = bool(re.search(r"\b(world|news|happening|market|bitcoin|btc|eth|crypto|quake|earthquake|cyber|threat|headline)\b", low))
+    wants_github = bool(re.search(r"\b(github|repo|repos|stars|profile)\b", low))
+    if wants_tasks:
+        notes = [n for n in list_notes(limit=40) if not n["done"]]
+        tasks = [n for n in notes if n["kind"] in ("task", "reminder")]
+        lines = [f"- #{n['id']} [{n['kind']}] {n['text']}" + (f" (due {n['due']})" if n["due"] else "")
+                 for n in tasks[:12]]
+        parts.append("Open tasks/reminders:\n" + ("\n".join(lines) if lines else "None open. Workshop is quiet."))
+        try:
+            ns = next_stitch()
+            parts.append(f"NEXT STITCH: {ns['action']} ({ns['why']})")
+        except Exception as e:
+            log("ask next_stitch skipped:", e)
+        sources.append("your notes/tasks")
+    if wants_world:
+        try:
+            stop = {"what","whats","is","are","the","news","happening","focus","on","about",
+                    "latest","tell","me","in","world","today","show","give","any","update","updates"}
+            topic_words = [w for w in re.findall(r"[A-Za-z0-9]+", q) if w.lower() not in stop]
+            topic = " ".join(topic_words).strip()
+            if topic:
+                items = topic_news(topic)
+                if items:
+                    lines = [f"📰 {topic} — latest matching headlines:"]
+                    for i in items:
+                        lines.append(f"• {i['title']}\n  {i['source']} {i.get('published','')}"
+                                     + (f"\n  {i['link']}" if i.get("link") else "")
+                                     + f"\n  ♟️ {i['game']['players']} — {i['game']['read']}")
+                    parts.append("\n".join(lines))
+                    sources.append(f"topic news search: {topic} (Google/Bing News RSS + world feeds)")
+                else:
+                    d = world_events()
+                    parts.append(f"No matching headlines for '{topic}' right now. General brief:\n" + d["brief"])
+                    sources.append("live world feed (BBC/USGS/CISA/CoinGecko)")
+            else:
+                d = world_events()
+                parts.append(d["brief"] + f"\n(fetched {d['fetched_at']}, full feed at /world)")
+                sources.append("live world feed (BBC/USGS/CISA/CoinGecko)")
+        except Exception as e:
+            log("ask world skipped:", e)
+    if wants_github:
+        try:
+            gh = github_profile()
+            if gh.get("connected"):
+                u = gh.get("user") or {}
+                repos = ", ".join(r["full_name"] for r in gh.get("repos", [])[:6])
+                parts.append(f"GitHub @{u.get('login')}: {u.get('public_repos')} public repos, "
+                             f"{gh.get('total_stars')} stars. Recent: {repos}")
+                sources.append("live GitHub via Sprites connector")
+        except Exception as e:
+            log("ask github skipped:", e)
+    if not parts:
+        ans, via = ask(q if q.endswith("?") else q + "?")
+        parts.append(ans)
+        sources.append("your notes")
+        via_label = via
+    else:
+        ctx = "\n\n".join(parts)
+        ans, via = brain(f"Answer the user's question using only this live context. Be tight and useful.\n\n{ctx}\n\nQuestion: {q}")
+        if ans and via != "error":
+            parts = [ans]
+            via_label = via
+        else:
+            via_label = "rules"
+    answer = "\n\n".join(parts)
+    saved_id = None
+    try:
+        saved_id, _k, _d = add_note(f"Q: {q} — A: {answer[:300]}", kind="question")
+    except Exception as e:
+        log("ask save skipped:", e)
+    return {"ok": True, "question": q, "answer": answer, "via": via_label,
+            "sources": sources, "saved_note_id": saved_id}
+
+def ask_page(question):
+    e = html_escape
+    r = ask_elf(question)
+    if not r.get("ok"):
+        body = f"<div class=card><h2>🧝 Ask the elf</h2><p>{e(r['error'])}</p></div>"
+    else:
+        src = ", ".join(r["sources"]) or "your notes"
+        via = "model connector" if r["via"] != "rules" else "local rules (no model connector granted)"
+        body = (f"<div class=card><h2>🧝 {e(r['question'])}</h2>"
+                f"<pre>{e(r['answer'])}</pre>"
+                f"<div class=meta>Answered from: {e(src)} · via {e(via)}"
+                + (f" · saved as note #{r['saved_note_id']}" if r.get("saved_note_id") else "")
+                + "</div></div>")
+    return ("<!doctype html><meta charset=utf-8><title>Ask the elf — North Pole Post</title>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<style>body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding:16px 20px 40px}"
+            ".card{background:#fff8e7;color:#17301f;border-radius:14px;padding:14px 16px;margin:12px 0}"
+            "input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border-radius:10px;border:3px dashed #e63946;background:#fff8e7;color:#17301f}"
+            "button{background:#e63946;color:#fff;border:0;padding:10px 18px;font-size:16px;border-radius:999px;cursor:pointer;margin:8px 0}"
+            "a{color:#ffd166}.meta{font-size:13px;opacity:.75}pre{white-space:pre-wrap;font-family:Georgia,serif}</style>"
+            "<h1>🧝 Ask the elf</h1>"
+            "<form method=GET action=/ask><input name=q placeholder=\"What are my open tasks? What's happening in the world?\">"
+            "<button type=submit>Ask the elf</button></form>"
+            + body +
+            "<p><a href='/'>← North Pole Post</a> · <a href='/world'>🌍 World elf</a></p>")
+
+
 # ---------- pass 3 extras ----------
 def status():
     ev = evidence()
@@ -923,7 +1056,7 @@ def status():
                          "cardwall publish/read-back", "voice in/out (browser)",
                          "scheduled elf check-in (Sprites automation)",
                          "multi-connector brain (lights up if a model connector is granted)", "picture card /card.svg", "little video /video + /demo.mp4", "browser voice call to the elf (real phone call needs Twilio account+number, not faked)",
-                         "/api/evidence checkable claims", "game theory decision elf /api/game (maximin floor, coalition/dummy/bluff/outside-option checks)", "world elf /world + /api/world (live BBC/USGS/CISA/CoinGecko public feeds, game-theory read per headline)"],
+                         "/api/evidence checkable claims", "game theory decision elf /api/game (maximin floor, coalition/dummy/bluff/outside-option checks)", "world elf /world + /api/world (live BBC/USGS/CISA/CoinGecko public feeds, game-theory read per headline)", "ask the elf /ask?q= (server-side, notes+world+GitHub, topic news search per question)"],
             "evidence": ev}
 
 def elf_checkin():
@@ -1028,6 +1161,11 @@ button:disabled{opacity:.6}
 <h1>🎄 North Pole Post</h1>
 <p>Your personal filing elf on a Fly.io Sprite. Drop a thought — I file it, remind you, answer from your notes, brief you, show your live GitHub through the Sprites connector, and knit your notes into a gloriously ugly sweater. Keys never touch the Sprite.</p>
 <div id=gh></div>
+<div class=card><b>🧝 Ask the elf</b> — answers from your notes, open tasks, live world feed, and GitHub.
+<form method=GET action=/ask>
+<label for=ask_q>Your question</label><input id=ask_q name=q placeholder="What are my open tasks? What's the next stitch? What's happening in the world?">
+<button type=submit>🧝 Ask the elf</button>
+</form></div>
 <textarea id=t rows=3 placeholder="Remind me to call Sam tomorrow #family&#10;Idea: hot chocolate machine for the workshop&#10;What did I say about the gift list?"></textarea>
 <p>
   <button onclick=send()>Post it 📬</button>
@@ -1298,6 +1436,13 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         elif u.path == "/api/world":
             self.send_json(world_events(force=q.get("force",[""])[0]=="1"))
+        elif u.path == "/ask":
+            body = ask_page(q.get("q", [""])[0]).encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        elif u.path == "/api/ask":
+            self.send_json(ask_elf(q.get("q", [""])[0]))
         elif u.path == "/api/box/search":
             self.send_json({"box": box_search(q.get("q", [""])[0])})
         else:
