@@ -228,7 +228,7 @@ def box_search(q):
         return {"error": str(e)}
 
 # ---------- GitHub connector (the live one) ----------
-# Authorized Dec 28 2026: Sprites GitHub OAuth for dadonnum1, scopes
+# Authorized Dec 28 2026: Sprites GitHub OAuth, scopes
 # repo + read:org. Calls go through the gateway with NO Authorization
 # header from this process; Fly attaches the credential host-side.
 _gh_cache = {"at": 0, "data": None}
@@ -236,6 +236,8 @@ def github_conn():
     return find_connector("github")
 
 def github_profile(force=False):
+    """Public-safe: connector proof + north-pole-post repo only.
+    No username, no personal repo list (privacy fix Dec 29 2026)."""
     if not force and _gh_cache["data"] and time.time() - _gh_cache["at"] < 60:
         return _gh_cache["data"]
     conn = github_conn()
@@ -244,25 +246,18 @@ def github_profile(force=False):
         _gh_cache.update(at=time.time(), data=data)
         return data
     try:
-        user = gateway_call(conn, "user", timeout=15)
-        repos = gateway_call(conn, "user/repos?sort=updated&per_page=30", timeout=15)
-        if not isinstance(repos, list):
-            repos = []
-        repos = [r for r in repos if not re.search(r"butt|mia", r.get("name") or "", re.I)]
-        slim = [{"name": r.get("name"), "full_name": r.get("full_name"),
-                 "stars": r.get("stargazers_count", 0), "language": r.get("language"),
-                 "html_url": r.get("html_url"), "updated_at": r.get("updated_at"),
-                 "description": r.get("description")} for r in repos]
+        repo = gateway_call(conn, f"repos/{CARDWALL_REPO}", timeout=15)
+        if not isinstance(repo, dict) or not repo.get("name"):
+            raise RuntimeError("repo check failed")
         data = {"connected": True,
-                "user": {"login": user.get("login"), "name": user.get("name"),
-                         "avatar_url": user.get("avatar_url"),
-                         "html_url": user.get("html_url"),
-                         "public_repos": user.get("public_repos"),
-                         "followers": user.get("followers"),
-                         "created_at": user.get("created_at")},
-                "repos": slim[:12],
-                "total_stars": sum(r["stars"] or 0 for r in slim),
-                "via": "sprites-github-connector"}
+                "repo": {"name": repo.get("name"),
+                         "stars": repo.get("stargazers_count", 0),
+                         "language": repo.get("language"),
+                         "updated_at": repo.get("updated_at"),
+                         "description": repo.get("description"),
+                         "open_issues": repo.get("open_issues_count")},
+                "via": "sprites-github-connector",
+                "proof": "live repo read through Sprites GitHub connector; no key on this Sprite"}
     except Exception as e:
         log("github profile failed (fail-soft):", e)
         data = {"connected": False, "error": str(e)}
@@ -465,22 +460,10 @@ def next_stitch():
     gh = github_profile()
     notes = [n for n in list_notes(limit=40) if not n["done"]]
     tasks = [n for n in notes if n["kind"] in ("task", "reminder")]
-    repos = gh.get("repos", []) if gh.get("connected") else []
-    # note keyword -> repo match wins: your own words point at the work
-    for n in tasks:
-        low = n["text"].lower()
-        for r in repos:
-            if r["name"] and r["name"].lower() in low:
-                return {"action": f"Work on {r['full_name']}: {n['text']}",
-                        "why": "your note names this repo", "repo": r["html_url"]}
     if tasks:
         t = tasks[0]
         return {"action": t["text"], "why": f"oldest open {t['kind']}" + (f", due {t['due']}" if t["due"] else ""),
                 "repo": None}
-    if repos:
-        stale = min(repos, key=lambda r: r.get("updated_at") or "")
-        return {"action": f"Revive {stale['full_name']} — untouched since {(stale.get('updated_at') or '')[:10]}",
-                "why": "stalest repo, no open tasks", "repo": stale["html_url"]}
     return {"action": "Drop me a thought and I'll file it", "why": "workshop is quiet", "repo": None}
 
 def evidence():
@@ -488,7 +471,7 @@ def evidence():
     conn = github_conn()
     checks = {}
     if conn:
-        for name, path in (("GET /user", "user"), ("GET /user/repos", "user/repos?per_page=1")):
+        for name, path in (("GET repo", f"repos/{CARDWALL_REPO}"),):
             t0 = time.time()
             try:
                 gateway_call(conn, path, timeout=10)
@@ -501,8 +484,7 @@ def evidence():
     return {"agent": "north-pole-post", "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "live": True, "connector": "github" if conn else None,
             "connector_checks": checks,
-            "github_login": (gh.get("user") or {}).get("login"),
-            "repos_read": len(gh.get("repos", [])),
+            "github_repo": (gh.get("repo") or {}).get("name"),
             "notes_filed": len(notes),
             "open_tasks": len([n for n in notes if not n["done"] and n["kind"] in ("task", "reminder")]),
             "cardwall_issues": len(wall.get("issues", [])),
@@ -990,10 +972,10 @@ def ask_elf(question):
         try:
             gh = github_profile()
             if gh.get("connected"):
-                u = gh.get("user") or {}
-                repos = ", ".join(r["full_name"] for r in gh.get("repos", [])[:6])
-                parts.append(f"GitHub @{u.get('login')}: {u.get('public_repos')} public repos, "
-                             f"{gh.get('total_stars')} stars. Recent: {repos}")
+                r = gh.get("repo") or {}
+                parts.append(f"GitHub connector connected. Agent repo {r.get('name')}: "
+                             f"{r.get('stars')} stars, {r.get('language')}, "
+                             f"updated {(r.get('updated_at') or '')[:10]}.")
                 sources.append("live GitHub via Sprites connector")
         except Exception as e:
             log("ask github skipped:", e)
@@ -1091,10 +1073,8 @@ def github_sweater():
     gh = github_profile()
     if not gh.get("connected"):
         return knit_sweater("GitHub not connected yet")
-    u = gh["user"]; repos = gh.get("repos", [])
-    msg = (f"@{u.get('login')} · {u.get('public_repos')} repos · "
-           f"{gh.get('total_stars')} stars · " +
-           " · ".join(r["name"] for r in repos[:4]))
+    r = gh.get("repo") or {}
+    msg = f"{r.get('name')} · {r.get('stars')} stars · {r.get('language')} · live via GitHub connector"
     return knit_sweater(msg)
 
 
@@ -1109,7 +1089,7 @@ def brief_card_svg():
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
 <rect width="1200" height="630" fill="#0b3d2e"/>{lights}
 <text x="70" y="140" font-family="Georgia,serif" font-size="64" font-weight="bold" fill="#fff8e7">🎄 North Pole Post</text>
-<text x="70" y="195" font-family="Georgia,serif" font-size="30" fill="#ffd166">personal agent on a Fly Sprite · @{(gh.get("user") or {}).get("login") or "elf"} via Sprites connector</text>
+<text x="70" y="195" font-family="Georgia,serif" font-size="30" fill="#ffd166">personal agent on a Fly Sprite · GitHub connector live</text>
 {body}
 <rect x="60" y="520" width="1080" height="70" rx="16" fill="#e63946"/>
 <text x="85" y="565" font-family="Georgia,serif" font-size="30" fill="#fff">NEXT STITCH: {xml_escape(ns["action"][:62])}</text>
@@ -1228,12 +1208,12 @@ async function brief(){
 async function loadNotes(){
   try{
     const [r,wall]=await Promise.all([j('/api/notes'),j('/api/cardwall').catch(()=>({}))]);
-    const repo=wall.repo||'dadonnum1/north-pole-post';
+    const repo=wall.repo||'';
     notes.innerHTML=(r.notes||[]).map(n=>
       '<div class="note'+(n.done?' done':'')+'"><b>#'+n.id+'</b> '+esc(n.text)+
       '<div class=meta>'+esc(n.kind)+(n.due?' · due '+esc(n.due):'')+
       (n.tags?' · #'+esc(n.tags.replace(/,/g,' #')):'')+
-      (n.gh_issue?' · <a href="https://github.com/'+repo+'/issues/'+n.gh_issue+'">issue #'+n.gh_issue+'</a>':'')+
+      ((n.gh_issue&&repo)?' · <a href="https://github.com/'+repo+'/issues/'+n.gh_issue+'">issue #'+n.gh_issue+'</a>':'')+
       (n.done?'':' · <a href="#" onclick="doneNote('+n.id+');return false">done</a>')+
       '</div></div>').join('')||'<div class=card>No notes yet.</div>';
   }catch(e){show('Error: '+e)}
@@ -1250,11 +1230,9 @@ async function loadGithub(){
   try{
     const r=await j('/api/github');
     if(!r.connected){gh.innerHTML='<div class=card>GitHub connector: not connected ('+esc(r.error||'')+')</div>';return}
-    const u=r.user;
-    gh.innerHTML='<div class=card><img src="'+esc(u.avatar_url)+'" width=44 height=44 style="border-radius:50%;vertical-align:middle"> '+
-      '<b>@'+esc(u.login)+'</b> · '+u.public_repos+' public repos · '+u.followers+' followers · ★ '+r.total_stars+
-      '<div class=meta>live via Sprites GitHub connector — no key on this Sprite</div>'+
-      (r.repos||[]).slice(0,6).map(x=>'<div>★ '+x.stars+' <a href="'+esc(x.html_url)+'">'+esc(x.full_name)+'</a>'+(x.language?' · '+esc(x.language):'')+'</div>').join('')+'</div>';
+    const repo=r.repo||{};
+    gh.innerHTML='<div class=card><b>GitHub connector connected</b> · agent repo <b>'+esc(repo.name||'north-pole-post')+'</b> · ★ '+(repo.stars||0)+' · '+esc(repo.language||'')+
+      '<div class=meta>live via Sprites GitHub connector — no key on this Sprite</div></div>';
   }catch(e){gh.innerHTML='<div class=card>GitHub: '+esc(e)+'</div>'}
 }
 async function knit(){
