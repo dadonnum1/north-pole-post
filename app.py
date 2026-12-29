@@ -812,6 +812,10 @@ button{background:#e63946;color:#fff;border:0;padding:10px 18px;font-size:16px;b
 .note.done{opacity:.55;text-decoration:line-through}
 .meta{font-size:13px;opacity:.8}
 small{opacity:.8}
+label{display:block;font-weight:bold;margin:10px 0 4px}
+#game_result{margin-top:12px;padding:12px;border-radius:10px;background:#0b3d2e;color:#fff8e7;white-space:pre-wrap;display:none}
+#game_result.err{background:#7a1020}
+button:disabled{opacity:.6}
 </style>
 <div class=lights id=l></div>
 <h1>🎄 North Pole Post</h1>
@@ -835,18 +839,19 @@ small{opacity:.8}
   <button onclick=ghSweater()>🧶 Sweater from my GitHub</button>
   <button onclick=checkin()>🎄 Elf check-in now</button>
   <a href="/status"><button type=button>📟 Status page</button></a>
-  <button onclick=gameElf()>♟️ Game theory elf</button>
+  <button onclick="document.getElementById('game_card').scrollIntoView({behavior:'smooth'})">♟️ Game theory elf</button>
 </p>
-<div class=card><b>♟️ Game theory decision elf</b> — name the game, guarantee the floor.
-<input id=g_situation value="Sell the domain name" aria-label="situation">
-<input id=g_players value="You, Buyer" aria-label="players">
-<input id=g_your value="Hold price, Discount" aria-label="your moves">
-<input id=g_their value="Buy now, Wait" aria-label="their moves">
-<input id=g_pay value="90,20; 50,40" aria-label="payoffs">
-<input id=g_out value="second buyer / hold the name" aria-label="outside option">
-<input id=g_unique value="exact-match name + ready close" aria-label="unique asset">
-<input id=g_conceal value="floor price and deadline" aria-label="conceal">
-<button onclick=gameElf()>♟️ Name the game + find my floor</button>
+<div class=card id=game_card><b>♟️ Game theory decision elf</b> — name the game, guarantee the floor.
+<label for=g_situation>Situation</label><input id=g_situation value="Sell the domain name">
+<label for=g_players>Players</label><input id=g_players value="You, Buyer">
+<label for=g_your>Your moves</label><input id=g_your value="Hold price, Discount">
+<label for=g_their>Their moves</label><input id=g_their value="Buy now, Wait">
+<label for=g_pay>Payoffs (your payoff per cell)</label><input id=g_pay value="90,20; 50,40">
+<label for=g_out>Outside option / walk-away</label><input id=g_out value="second buyer / hold the name">
+<label for=g_unique>Your unique asset</label><input id=g_unique value="exact-match name + ready close">
+<label for=g_conceal>Conceal (bluff quota)</label><input id=g_conceal value="floor price and deadline">
+<button id=game_btn onclick=gameElf()>♟️ Name the game + find my floor</button>
+<div id=game_result role=status></div>
 <div class=meta>Payoffs = your payoff per cell, rows = your moves, columns = their moves. Bluff = concealment at quota, never false facts.</div></div>
 <div id=stitch></div>
 <div id=sweater></div>
@@ -976,13 +981,18 @@ function callElf(){
     rec.onerror=e=>{if(calling)show('📞 Call error: '+e.error)};rec.start()}
 }
 async function gameElf(){
-  show('♟️ Naming the game…');
+  const box=document.getElementById('game_result'),btn=document.getElementById('game_btn');
+  box.style.display='block';box.className='';box.textContent='♟️ Naming the game…';
+  btn.disabled=true;btn.textContent='♟️ Working…';
+  box.scrollIntoView({behavior:'smooth',block:'nearest'});
   try{const r=await j('/api/game',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
     situation:g_situation.value,players:g_players.value,your_moves:g_your.value,
     their_moves:g_their.value,payoffs:g_pay.value,outside_option:g_out.value,
     unique_asset:g_unique.value,conceal:g_conceal.value})});
-    show(r.ok?r.text:('Game elf: '+r.error+'\nExample: '+JSON.stringify(r.example)))}
-  catch(e){show('Error: '+e)}
+    if(r.ok){box.textContent=r.text}else{box.className='err';box.textContent='Game elf error: '+(r.error||'unknown')+'\nTry payoffs like 90,20; 50,40'}}
+  catch(e){box.className='err';box.textContent='Error: '+e+' — check connection and tap again.'}
+  btn.disabled=false;btn.textContent='♟️ Name the game + find my floor';
+  box.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 loadNotes(); loadGithub(); loadCardwall(); evidence();
 </script>
