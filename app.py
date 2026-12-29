@@ -600,10 +600,10 @@ def _parse_matrix(v, rows, cols):
 
 def game_elf(payload=None):
     payload = payload or {}
-    situation = str(payload.get("situation") or "Sell the domain name").strip()[:240]
-    players = _split_list(payload.get("players"), ["You", "Buyer"])
-    your_moves = _split_list(payload.get("your_moves"), ["Hold price", "Discount"])
-    their_moves = _split_list(payload.get("their_moves"), ["Buy now", "Wait"])
+    situation = str(payload.get("situation") or "Your situation").strip()[:240]
+    players = _split_list(payload.get("players"), ["You", "Other side"])
+    your_moves = _split_list(payload.get("your_moves"), ["Act now (EXAMPLE)", "Wait (EXAMPLE)"])
+    their_moves = _split_list(payload.get("their_moves"), ["Engage (EXAMPLE)", "Ignore (EXAMPLE)"])
     example_numbers = not str(payload.get("payoffs") or "").strip()
     def _money(v):
         try: return float(str(v).replace("$","").replace(",","")) if str(v or "").strip() else None
@@ -611,17 +611,17 @@ def game_elf(payload=None):
     ask = _money(payload.get("ask")); floor_price = _money(payload.get("floor_price"))
     matrix, err = _parse_matrix(payload.get("payoffs") or "90,20; 50,40",
                                 len(your_moves), len(their_moves))
-    outside = str(payload.get("outside_option") or "second buyer / hold the name").strip()[:240]
-    unique = str(payload.get("unique_asset") or "exact-match name + ready close").strip()[:240]
-    conceal = str(payload.get("conceal") or "floor price and deadline").strip()[:240]
+    outside = str(payload.get("outside_option") or "your best alternative if this falls through").strip()[:240]
+    unique = str(payload.get("unique_asset") or "whatever only you bring — name it above").strip()[:240]
+    conceal = str(payload.get("conceal") or "your floor, deadline, and alternatives").strip()[:240]
     if err:
         return {"ok": False, "error": err,
                 "example": {"situation": situation, "players": players,
                             "your_moves": your_moves, "their_moves": their_moves,
                             "payoffs": "90,20; 50,40",
-                            "outside_option": "second buyer / hold",
-                            "unique_asset": "exact-match name + ready close",
-                            "conceal": "floor price and deadline"}}
+                            "outside_option": "your best alternative",
+                            "unique_asset": "whatever only you bring",
+                            "conceal": "your floor and deadline"}}
     # Guaranteed floor (maximin): best worst-case over your pure moves.
     row_floors = [min(r) for r in matrix]
     best_row = max(range(len(matrix)), key=lambda i: row_floors[i])
@@ -655,10 +655,11 @@ def game_elf(payload=None):
                      "each pair can guarantee, what compensation holds it, and "
                      "watch the branch where the other two ally against you.")
     else:
-        coalition = ("Only 2 players named: price/outcome is indeterminate "
-                     "between floors. Recruit a third player (second buyer, "
-                     "broker, partner, deadline) — competition sets the point, "
-                     "unless the buyers ally, so pitch them in parallel.")
+        coalition = ("Only 2 players named: outcome is indeterminate "
+                     "between floors. Recruit a third player (another "
+                     "counterparty, partner, or a real deadline) — "
+                     "competition or coalition sets the point, unless the "
+                     "other two ally, so engage in parallel.")
     dummy = (f"Non-dummy: {unique}. That unique asset/information/speed is "
              "what a coalition pays for." if unique else
              "DUMMY RISK: no unique asset named. If you add nothing to any "
@@ -706,16 +707,16 @@ def game_elf(payload=None):
         plain = (f"VERDICT: Don't negotiate with one buyer alone. {price_line} "
                  "One buyer = price lands wherever they push it. A second real buyer this week is what moves the price toward your ask.")
         moves = [
-            "1. RECRUIT A SECOND BUYER THIS WEEK: pitch 3-5 proven buyers in parallel (funded companies on worse name variants first), same week, benefit-first, bare domain name as the link. Tell each only that the name is available — never invent another offer.",
-            f"2. HOLD/DISCOUNT RULE: hold at ask on first touch; discount only against a real counter with a deadline, in shrinking steps, never below your floor. {price_line}",
-            f"3. CONCEAL: {conceal}. Reveal: {unique}. Scarcity only if real (a true deadline or a true second buyer).",
+            "RECRUIT A SECOND BUYER THIS WEEK: pitch 3-5 proven buyers in parallel (funded companies on worse name variants first), same week, benefit-first, bare domain name as the link. Tell each only that the name is available — never invent another offer.",
+            f"HOLD/DISCOUNT RULE: hold at ask on first touch; discount only against a real counter with a deadline, in shrinking steps, never below your floor. {price_line}",
+            f"CONCEAL: {conceal}. Reveal: {unique}. Scarcity only if real (a true deadline or a true second buyer).",
         ]
     else:
-        plain = f"VERDICT: {verdict} {price_line}"
+        plain = f"VERDICT on \"{situation}\": {verdict} {price_line}"
         moves = [
-            "1. RECRUIT THE THIRD PLAYER: add a second counterparty/partner/deadline this week — competition or coalition sets the point, one-on-one bargaining doesn't.",
-            f"2. HOLD/DISCOUNT RULE: play {your_moves[best_row]} (guarantees the floor); concede only against a real counter-move, in shrinking steps. {price_line}",
-            f"3. CONCEAL: {conceal}. Lead with your unique asset: {unique}. Concealment at quota, never false facts.",
+            "RECRUIT THE THIRD PLAYER: add a second counterparty/partner/deadline this week — competition or coalition sets the point, one-on-one bargaining doesn't.",
+            f"ACT/WAIT RULE: play {your_moves[best_row]} (guarantees the floor); concede only against a real counter-move, in shrinking steps. {price_line}",
+            f"CONCEAL: {conceal}. Lead with your unique asset: {unique}. Concealment at quota, never false facts.",
         ]
     text = ("♟️ " + situation + "\n\n" + plain + "\n\nDO THIS NEXT:\n"
             + "\n".join(moves)
@@ -911,16 +912,16 @@ button:disabled{opacity:.6}
 </p>
 <div class=card id=game_card><b>♟️ Game theory decision elf</b> — name the game, guarantee the floor.
 <form method=GET action=/game>
-<label for=g_situation>Situation</label><input id=g_situation name=situation placeholder="Sell the domain name">
-<label for=g_players>Players</label><input id=g_players name=players placeholder="You, Buyer">
-<label for=g_your>Your moves</label><input id=g_your name=your_moves placeholder="Hold price, Discount">
-<label for=g_their>Their moves</label><input id=g_their name=their_moves placeholder="Buy now, Wait">
+<label for=g_situation>Situation</label><input id=g_situation name=situation placeholder="Name your situation">
+<label for=g_players>Players</label><input id=g_players name=players placeholder="You, Other side">
+<label for=g_your>Your moves</label><input id=g_your name=your_moves placeholder="Act now, Wait (example)">
+<label for=g_their>Their moves</label><input id=g_their name=their_moves placeholder="Engage, Ignore (example)">
 <label for=g_ask>Your ask price $ (optional, real number)</label><input id=g_ask name=ask inputmode=decimal placeholder="e.g. 32999">
-<label for=g_floorprice>Your walk-away floor $ (optional, never shown to buyer)</label><input id=g_floorprice name=floor_price inputmode=decimal placeholder="e.g. 10000">
+<label for=g_floorprice>Your walk-away floor $ (optional, never shown to the other side)</label><input id=g_floorprice name=floor_price inputmode=decimal placeholder="e.g. 10000">
 <label for=g_pay>Payoffs (optional — blank uses EXAMPLE numbers)</label><input id=g_pay name=payoffs placeholder="90,20; 50,40">
-<label for=g_out>Outside option / walk-away</label><input id=g_out name=outside_option placeholder="second buyer / hold the name">
-<label for=g_unique>Your unique asset</label><input id=g_unique name=unique_asset placeholder="exact-match name + ready close">
-<label for=g_conceal>Conceal (bluff quota)</label><input id=g_conceal name=conceal placeholder="floor price and deadline">
+<label for=g_out>Outside option / walk-away</label><input id=g_out name=outside_option placeholder="your best alternative">
+<label for=g_unique>Your unique asset</label><input id=g_unique name=unique_asset placeholder="whatever only you bring">
+<label for=g_conceal>Conceal (bluff quota)</label><input id=g_conceal name=conceal placeholder="your floor and deadline">
 <button type=submit>♟️ Name the game + find my floor</button>
 </form>
 <div class=meta>Payoffs = your payoff per cell, rows = your moves, columns = their moves. Bluff = concealment at quota, never false facts.</div></div>
