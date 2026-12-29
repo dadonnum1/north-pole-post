@@ -147,3 +147,36 @@ Not a niche tool: a live world-events agent for anyone.
   section, 5-minute cache, own-branded (headlines link to source,
   no third-party embeds)
 - Elf brief of top items across sections
+
+## Watch elf + Santa mood + Ask intents (Dec 29, 2026)
+
+Real need, no fluff: tell the elf what to watch, it tells you what
+changed — you never re-read the same feed twice.
+
+- **Watch elf** — `/watch` (server-side forms, no JS): add a topic
+  (China, Bitcoin, a CVE, a company), stored in SQLite on the Sprite
+  disk. First check sets a baseline of seen headlines; every later
+  check diffs against everything seen and surfaces only NEW
+  headlines, marked 🆕. `/api/watch`, `/api/watch?check=1`,
+  `POST /api/watch {"topic": "..."}`. Cap 12 watches, deduped
+  case-insensitive, remove button per watch.
+- **9 AM check-in includes watch changes** — the daily brief (and
+  therefore the scheduled check-in issue) carries a
+  "👁️ WATCH ELF — what changed" section per watch.
+- **Ask integrates**: "watch China", "what changed?", "my watches",
+  "stop watching Bitcoin" all work in Ask the elf.
+- **Santa mood globe** — home + `/world`: server-rendered SVG Santa
+  holding a globe, face follows live headline sentiment. Mood is
+  counted, not claimed: good-news words − bad-news words in live
+  headlines − newly exploited CVEs (2 days) − M6+ quakes (24h)
+  ± market direction. Counts and formula shown next to Santa.
+  Simple keyword count, labeled as such — check the headlines.
+  `/api/world` includes the `santa` object with raw counts.
+- **Ask intents give real answers**: "What time is it in China?"
+  (timezone map, 70+ countries/cities, zoneinfo), "Bitcoin price"
+  (live CoinGecko BTC/ETH/SOL), open tasks, topic news. Saved Q&A
+  notes are excluded from notes answers (no more note dumps). If it
+  can't answer, it says so plainly and lists what it can do.
+- **Continent buttons** — Asia / North America / Europe / Africa /
+  South America / Oceania / Middle East on home, Ask, and World
+  pages; each pulls that region's latest headlines specifically.
