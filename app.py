@@ -567,6 +567,145 @@ def ask(question):
     return "Nothing matching in the notes yet. Tell me and I'll file it.", "rules"
 
 
+
+# ---------- game theory decision elf ----------
+# From Theory of Games and Economic Behavior (von Neumann & Morgenstern):
+# name the game, guarantee the value, recruit the third player, never be
+# the dummy, bluff at quota (concealment, never false facts), and keep a
+# live outside option. Pure stdlib, fail-soft, no connector needed.
+def _split_list(v, default):
+    if isinstance(v, list):
+        out=[str(x).strip()[:60] for x in v if str(x).strip()]
+    else:
+        out=[x.strip()[:60] for x in re.split(r"[,;\n]", str(v or "")) if x.strip()]
+    return out or list(default)
+
+def _parse_matrix(v, rows, cols):
+    """Accept [[90,20],[50,40]] or '90,20; 50,40'. Returns (matrix, error)."""
+    try:
+        if isinstance(v, str):
+            raw=[[float(x) for x in re.split(r"[,\s]+", r.strip()) if x]
+                 for r in re.split(r"[;\n]", v) if r.strip()]
+        elif isinstance(v, list):
+            raw=[[float(x) for x in r] for r in v]
+        else:
+            raw=[]
+    except Exception:
+        return None, "payoffs must be numbers, e.g. 90,20; 50,40"
+    if not raw:
+        return None, "payoffs required, e.g. 90,20; 50,40 (your payoff per cell)"
+    if len(raw)!=rows or any(len(r)!=cols for r in raw):
+        return None, f"payoff grid must be {rows} rows x {cols} columns to match the moves"
+    return raw, None
+
+def game_elf(payload=None):
+    payload = payload or {}
+    situation = str(payload.get("situation") or "Sell the domain name").strip()[:240]
+    players = _split_list(payload.get("players"), ["You", "Buyer"])
+    your_moves = _split_list(payload.get("your_moves"), ["Hold price", "Discount"])
+    their_moves = _split_list(payload.get("their_moves"), ["Buy now", "Wait"])
+    matrix, err = _parse_matrix(payload.get("payoffs", "90,20; 50,40"),
+                                len(your_moves), len(their_moves))
+    outside = str(payload.get("outside_option") or "").strip()[:240]
+    unique = str(payload.get("unique_asset") or "").strip()[:240]
+    conceal = str(payload.get("conceal") or "").strip()[:240]
+    if err:
+        return {"ok": False, "error": err,
+                "example": {"situation": situation, "players": players,
+                            "your_moves": your_moves, "their_moves": their_moves,
+                            "payoffs": "90,20; 50,40",
+                            "outside_option": "second buyer / hold",
+                            "unique_asset": "exact-match name + ready close",
+                            "conceal": "floor price and deadline"}}
+    # Guaranteed floor (maximin): best worst-case over your pure moves.
+    row_floors = [min(r) for r in matrix]
+    best_row = max(range(len(matrix)), key=lambda i: row_floors[i])
+    floor = row_floors[best_row]
+    # Opponent ceiling (minimax): they cap you at the lowest column maximum.
+    col_caps = [max(matrix[i][j] for i in range(len(matrix)))
+                for j in range(len(their_moves))]
+    best_col = min(range(len(col_caps)), key=lambda j: col_caps[j])
+    ceiling = col_caps[best_col]
+    saddle = abs(floor - ceiling) < 1e-9
+    # 2x2 mixed strategy (exact dosage) when no saddle point.
+    mixed = None
+    if not saddle and len(matrix) == 2 and len(their_moves) == 2:
+        (a, b), (c, d) = matrix
+        denom = (a - b - c + d)
+        if abs(denom) > 1e-9:
+            p_first = (d - c) / denom          # your mix on move 1
+            q_first = (d - b) / denom          # their mix on move 1
+            value = (a * d - b * c) / denom
+            if 0 <= p_first <= 1 and 0 <= q_first <= 1:
+                mixed = {"your_mix": {your_moves[0]: round(p_first, 3),
+                                      your_moves[1]: round(1 - p_first, 3)},
+                         "their_mix": {their_moves[0]: round(q_first, 3),
+                                       their_moves[1]: round(1 - q_first, 3)},
+                         "value": round(value, 3),
+                         "note": "randomize at this dosage; predictable loses"}
+    value = mixed["value"] if mixed else floor
+    # Third player / coalition check.
+    if len(players) >= 3:
+        coalition = ("3+ players: coalitions are the unit of power. Map what "
+                     "each pair can guarantee, what compensation holds it, and "
+                     "watch the branch where the other two ally against you.")
+    else:
+        coalition = ("Only 2 players named: price/outcome is indeterminate "
+                     "between floors. Recruit a third player (second buyer, "
+                     "broker, partner, deadline) — competition sets the point, "
+                     "unless the buyers ally, so pitch them in parallel.")
+    dummy = (f"Non-dummy: {unique}. That unique asset/information/speed is "
+             "what a coalition pays for." if unique else
+             "DUMMY RISK: no unique asset named. If you add nothing to any "
+             "coalition you get standalone value only — name the unique "
+             "asset, information, speed, or access before playing.")
+    bluff = (f"Bluff quota: conceal {conceal}. Concealment and mixing are "
+             "required at a quota — never zero, never always, never false facts."
+             if conceal else
+             "Bluff quota: name what you conceal (floor, deadline, "
+             "alternatives). Never bluffing is exploitable; lying is banned.")
+    outside_note = (f"Outside option: {outside}. It prices everything inside "
+                    "the deal — improve it before negotiating."
+                    if outside else
+                    "NO OUTSIDE OPTION named: your floor is weak. Build a live "
+                    "alternative first; it sets the terms inside this game.")
+    verdict = (f"Play {your_moves[best_row]}: guarantees {floor:g} against any "
+               f"reply" + (f"; saddle point at ({your_moves[best_row]}, "
+                           f"{their_moves[best_col]}), value {floor:g}." if saddle
+                           else f"; opponent caps you at {ceiling:g} with "
+                                f"{their_moves[best_col]}."
+                                + (f" Mixed value {value:g} at the dosage below."
+                                   if mixed else " No pure saddle — mix/probe."))
+               + " Above the floor comes only from their mistakes: be "
+                 "unexploitable and positioned to collect.")
+    checks = [
+        {"check": "Name the game", "result": f"{len(players)} players: " + ", ".join(players)},
+        {"check": "Guaranteed floor (maximin)", "result": f"{your_moves[best_row]} -> {floor:g}"},
+        {"check": "Opponent cap (minimax)", "result": f"{their_moves[best_col]} -> {ceiling:g}"},
+        {"check": "Third player / coalition", "result": coalition},
+        {"check": "Dummy check", "result": dummy},
+        {"check": "Bluff quota", "result": bluff},
+        {"check": "Outside option", "result": outside_note},
+    ]
+    text = ("♟️ GAME THEORY ELF — " + situation + "\n"
+            "Players: " + ", ".join(players) + "\n"
+            "Your moves: " + ", ".join(your_moves) + "\n"
+            "Their moves: " + ", ".join(their_moves) + "\n"
+            "Payoffs (yours): " + "; ".join(
+                your_moves[i] + " [" + ", ".join(f"{x:g}" for x in matrix[i]) + "]"
+                for i in range(len(matrix))) + "\n\n"
+            + "\n".join(f"• {c['check']}: {c['result']}" for c in checks)
+            + ("\n• Mixed dosage: " + json.dumps(mixed["your_mix"]) if mixed else "")
+            + "\n\nVERDICT: " + verdict)
+    return {"ok": True, "situation": situation, "players": players,
+            "your_moves": your_moves, "their_moves": their_moves,
+            "payoffs": matrix, "guaranteed_floor": floor,
+            "floor_move": your_moves[best_row], "opponent_cap": ceiling,
+            "cap_move": their_moves[best_col], "saddle_point": saddle,
+            "value": value, "mixed_strategy": mixed, "checks": checks,
+            "verdict": verdict, "text": text,
+            "source": "Theory of Games and Economic Behavior (von Neumann & Morgenstern)"}
+
 # ---------- pass 3 extras ----------
 def status():
     ev = evidence()
@@ -577,7 +716,7 @@ def status():
                          "cardwall publish/read-back", "voice in/out (browser)",
                          "scheduled elf check-in (Sprites automation)",
                          "multi-connector brain (lights up if a model connector is granted)", "picture card /card.svg", "little video /video + /demo.mp4", "browser voice call to the elf (real phone call needs Twilio account+number, not faked)",
-                         "/api/evidence checkable claims"],
+                         "/api/evidence checkable claims", "game theory decision elf /api/game (maximin floor, coalition/dummy/bluff/outside-option checks)"],
             "evidence": ev}
 
 def elf_checkin():
@@ -696,7 +835,19 @@ small{opacity:.8}
   <button onclick=ghSweater()>🧶 Sweater from my GitHub</button>
   <button onclick=checkin()>🎄 Elf check-in now</button>
   <a href="/status"><button type=button>📟 Status page</button></a>
+  <button onclick=gameElf()>♟️ Game theory elf</button>
 </p>
+<div class=card><b>♟️ Game theory decision elf</b> — name the game, guarantee the floor.
+<input id=g_situation value="Sell the domain name" aria-label="situation">
+<input id=g_players value="You, Buyer" aria-label="players">
+<input id=g_your value="Hold price, Discount" aria-label="your moves">
+<input id=g_their value="Buy now, Wait" aria-label="their moves">
+<input id=g_pay value="90,20; 50,40" aria-label="payoffs">
+<input id=g_out value="second buyer / hold the name" aria-label="outside option">
+<input id=g_unique value="exact-match name + ready close" aria-label="unique asset">
+<input id=g_conceal value="floor price and deadline" aria-label="conceal">
+<button onclick=gameElf()>♟️ Name the game + find my floor</button>
+<div class=meta>Payoffs = your payoff per cell, rows = your moves, columns = their moves. Bluff = concealment at quota, never false facts.</div></div>
 <div id=stitch></div>
 <div id=sweater></div>
 <div id=cardwall></div>
@@ -824,6 +975,15 @@ function callElf(){
       const u=new SpeechSynthesisUtterance(ans.replace(/[#*]/g,''));u.onend=()=>{if(calling)listen()};speechSynthesis.speak(u)};
     rec.onerror=e=>{if(calling)show('📞 Call error: '+e.error)};rec.start()}
 }
+async function gameElf(){
+  show('♟️ Naming the game…');
+  try{const r=await j('/api/game',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    situation:g_situation.value,players:g_players.value,your_moves:g_your.value,
+    their_moves:g_their.value,payoffs:g_pay.value,outside_option:g_out.value,
+    unique_asset:g_unique.value,conceal:g_conceal.value})});
+    show(r.ok?r.text:('Game elf: '+r.error+'\nExample: '+JSON.stringify(r.example)))}
+  catch(e){show('Error: '+e)}
+}
 loadNotes(); loadGithub(); loadCardwall(); evidence();
 </script>
 """
@@ -901,6 +1061,8 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             else:
                 self.send_json({"error": "demo.mp4 not generated yet"}, 404)
+        elif u.path == "/api/game":
+            self.send_json(game_elf({k: q[k][0] for k in q}))
         elif u.path == "/api/box/search":
             self.send_json({"box": box_search(q.get("q", [""])[0])})
         else:
@@ -921,6 +1083,8 @@ class H(BaseHTTPRequestHandler):
             nid, kind, due = add_note(text)
             reply = f"Filed as {kind} #{nid}" + (f", due {due}" if due else "") + ". 🎁"
             self.send_json({"id": nid, "kind": kind, "due": due, "reply": reply})
+        elif u.path == "/api/game":
+            self.send_json(game_elf(payload))
         elif u.path == "/api/sweater":
             svg, msg = knit_sweater(payload.get("text") or "")
             self.send_json({"svg": svg, "seed_text": msg})
