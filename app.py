@@ -807,6 +807,16 @@ def topic_news(topic, limit=8):
 # answers one question — what is NEW since last time? Headline diff
 # against everything seen before, no fluff, no re-reading the same feed.
 WATCH_CAP = 12
+# Preset-only by design (Mike, Dec 29): no open box anywhere. If the
+# elf is not ready for anything a person can type, it does not offer
+# a place to type it. Buttons only — every button is a known path.
+WATCH_PRESETS = ["China", "Bitcoin", "Cyber threats", "Earthquakes", "AI"]
+
+def watch_preset_buttons():
+    return ("<form method=POST action=/watch/add>"
+            + "".join(f"<button type=submit name=topic value='{t}'>👁️ Watch {t}</button>"
+                      for t in WATCH_PRESETS)
+            + "</form>")
 
 def _norm_title(t):
     return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
@@ -823,8 +833,10 @@ def list_watches():
 
 def add_watch(topic):
     topic = re.sub(r"\s+", " ", (topic or "").strip())[:80]
-    if not topic:
-        return None, "Give me a topic — e.g. China, Bitcoin, CVE-2026, Tesla."
+    match = [t for t in WATCH_PRESETS if t.lower() == topic.lower()]
+    if not match:
+        return None, ("Pick a watch button: " + ", ".join(WATCH_PRESETS) + ".")
+    topic = match[0]
     with db() as c:
         existing = c.execute("SELECT id FROM watches WHERE topic=? COLLATE NOCASE",
                              (topic,)).fetchone()
@@ -904,7 +916,7 @@ def watch_changes_text(results=None, stale_after=1800):
     if results is None:
         results = check_all_watches(stale_after=stale_after)
     if not results:
-        return "👁️ Watch elf: nothing on the watch list yet. Add a topic at /watch and I'll tell you what changes."
+        return "👁️ Watch elf: nothing on the watch list yet. Tap a watch button at /watch and I'll tell you what changes."
     lines = ["👁️ WATCH ELF — what changed"]
     for r in results:
         when = (time.strftime("%b %d %H:%M UTC", time.gmtime(r["prev_checked_ts"]))
@@ -943,32 +955,27 @@ def watch_page(msg=""):
             f"<div class=meta>last checked {checked} · {change}</div>"
             f"<ul>{items}</ul>"
             f"<form method=POST action=/watch/remove>"
-            f"<input type=hidden name=id value={r['id']}>"
-            f"<button type=submit>Stop watching</button></form></div>")
+            f"<button type=submit name=id value={r['id']}>Stop watching</button></form></div>")
     if not cards:
-        cards.append("<div class=card>No watches yet. Add one above — "
-                     "China, Bitcoin, a CVE, a company — and the elf "
-                     "tells you what changed, so you never re-read the "
-                     "same feed twice.</div>")
+        cards.append("<div class=card>No watches yet. Tap a watch "
+                     "button above and the elf tells you what changed, "
+                     "so you never re-read the same feed twice.</div>")
     return ("<!doctype html><meta charset=utf-8><title>Watch elf — North Pole Post</title>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
             "<style>body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding:16px 20px 40px}"
             ".card{background:#fff8e7;color:#17301f;border-radius:14px;padding:14px 16px;margin:12px 0}"
-            "input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border-radius:10px;border:3px dashed #e63946;background:#fff8e7;color:#17301f}"
             "button{background:#e63946;color:#fff;border:0;padding:10px 18px;font-size:16px;border-radius:999px;cursor:pointer;margin:8px 0}"
             "a{color:#b3122e}.meta{font-size:13px;opacity:.75}li{margin:10px 0}</style>"
             "<h1>👁️ Watch elf — what changed?</h1>"
-            "<p>Name a topic once. The elf remembers every headline it has "
+            "<p>Tap a topic once. The elf remembers every headline it has "
             "seen and only surfaces what's new. The 9 AM check-in includes "
             "watch changes. <a style='color:#ffd166' href='/'>← North Pole Post</a> · "
             "<a style='color:#ffd166' href='/world'>🌍 World elf</a></p>"
             + (f"<div class=card><b>{e(msg)}</b></div>" if msg else "")
-            + "<div class=card><form method=POST action=/watch/add>"
-              "<label for=topic><b>Watch this topic</b></label>"
-              "<input id=topic name=topic placeholder=\"China · Bitcoin · CVE-2026 · Tesla\">"
-              "<button type=submit>👁️ Start watching</button></form>"
-              "<form method=POST action=/watch/check>"
-              "<button type=submit>🔄 Check all watches now</button></form></div>"
+            + "<div class=card><b>Watch a topic</b>"
+            + watch_preset_buttons()
+            + "<form method=POST action=/watch/check>"
+              "<button type=submit>🔄 What changed?</button></form></div>"
             + "".join(cards))
 
 # ---------- ask intents: time / price (real answers, no note dumps) ----------
@@ -1245,7 +1252,7 @@ def status():
                          "cardwall publish/read-back", "voice in/out (browser)",
                          "scheduled elf check-in (Sprites automation)",
                          "multi-connector brain (lights up if a model connector is granted)", "picture card /card.svg", "little video /video + /demo.mp4", "browser voice call to the elf (real phone call needs Twilio account+number, not faked)",
-                         "/api/evidence checkable claims", "world elf /world + /api/world (live BBC/USGS/CISA/CoinGecko public feeds)", "news elf continent buttons (Asia/North America/Europe/Africa/South America/Oceania/Middle East headlines)", "watch elf /watch + /api/watch (topic watches stored on disk, headline diff = what changed since last check, in 9am check-in)", "Santa mood globe (server-rendered SVG, mood from counted headline signals, counts shown)"],
+                         "/api/evidence checkable claims", "world elf /world + /api/world (live BBC/USGS/CISA/CoinGecko public feeds)", "news elf continent buttons (Asia/North America/Europe/Africa/South America/Oceania/Middle East headlines)", "watch elf /watch + /api/watch (preset topic buttons only, no free-text boxes anywhere, watches stored on disk, headline diff = what changed since last check, in 9am check-in)", "Santa mood globe (server-rendered SVG, mood from counted headline signals, counts shown)"],
             "evidence": ev}
 
 def elf_checkin():
@@ -1332,7 +1339,6 @@ body{font-family:Georgia,serif;background:#0b3d2e;color:#fff8e7;margin:0;padding
 h1{font-size:clamp(32px,6vw,48px);margin:8px 0}
 .lights span{display:inline-block;width:12px;height:12px;border-radius:50%;margin:1px;animation:b 1.1s infinite alternate}
 @keyframes b{from{opacity:.2}to{opacity:1}}
-textarea,input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border-radius:10px;border:3px dashed #e63946;background:#fff8e7;color:#17301f}
 button{background:#e63946;color:#fff;border:0;padding:10px 18px;font-size:16px;border-radius:999px;cursor:pointer;margin:4px 6px 4px 0}
 .card{background:#fff8e7;color:#17301f;border-radius:14px;padding:14px 16px;margin:12px 0;white-space:pre-wrap}
 .note{background:#fff;color:#17301f;border-left:6px solid #e63946;padding:10px 12px;margin:8px 0;border-radius:8px}
@@ -1344,31 +1350,32 @@ button:disabled{opacity:.6}
 </style>
 <div class=lights id=l></div>
 <h1>🎄 North Pole Post</h1>
-<p>Your personal filing elf on a Fly.io Sprite. Drop a thought — I file it, remind you, answer from your notes, brief you, show your live GitHub through the Sprites connector, and knit your notes into a gloriously ugly sweater. Keys never touch the Sprite.</p>
+<p>Your personal filing elf on a Fly.io Sprite. Tap a button — I file it, remind you, brief you, show your live GitHub through the Sprites connector, and knit your notes into a gloriously ugly sweater. Keys never touch the Sprite.</p>
 <p><b>Try:</b> News by continent · <a href="/watch" style="color:#ffd166">Watch elf — what changed?</a> · <a href="/world" style="color:#ffd166">World elf</a> · Knit a sweater · Live evidence</p>
 __SANTA__
-<div class=card><b>👁️ Watch elf</b> — name a topic once (China, Bitcoin, a CVE, a company). The elf remembers every headline it has seen and only tells you what's NEW since last check. Included in the 9 AM check-in.
+<div class=card><b>👁️ Watch elf</b> — tap a topic once. The elf remembers every headline it has seen and only tells you what's NEW since last check. Included in the 9 AM check-in.
 <form method=POST action=/watch/add>
-<label for=watch_topic>Watch this topic</label><input id=watch_topic name=topic placeholder="China · Bitcoin · CVE-2026 · Tesla">
-<button type=submit>👁️ Start watching</button>
+<button type=submit name=topic value="China">👁️ Watch China</button><button type=submit name=topic value="Bitcoin">👁️ Watch Bitcoin</button><button type=submit name=topic value="Cyber threats">👁️ Watch Cyber threats</button><button type=submit name=topic value="Earthquakes">👁️ Watch Earthquakes</button><button type=submit name=topic value="AI">👁️ Watch AI</button>
+</form>
 <a href="/watch"><button type=button>What changed?</button></a>
-</form></div>
+</div>
 <div class=card><b>🧝 News elf</b><br>Before I get on Santa's sleigh I check what's coming my way. Pick a part of the world:
 <p><a href="/ask?q=Asia+news"><button type=button>Asia</button></a><a href="/ask?q=North+America+news"><button type=button>North America</button></a><a href="/ask?q=Europe+news"><button type=button>Europe</button></a><a href="/ask?q=Africa+news"><button type=button>Africa</button></a><a href="/ask?q=South+America+news"><button type=button>South America</button></a><a href="/ask?q=Oceania+news"><button type=button>Oceania</button></a><a href="/ask?q=Middle+East+news"><button type=button>Middle East</button></a></p></div>
 __HOME_SUMMARY__
 <div id=gh></div>
-<textarea id=t rows=3 placeholder="Remind me to call Sam tomorrow #family&#10;Idea: hot chocolate machine for the workshop&#10;What did I say about the gift list?"></textarea>
+<div class=card><b>📬 File a note</b> — tap one, the elf files it:<br>
+<button onclick="presetNote('Remind me to call Sam tomorrow #family')">⏰ Remind me tomorrow</button>
+<button onclick="presetNote('Idea: hot chocolate machine for the workshop')">💡 File an idea</button>
+<button onclick="presetNote('Gift list: check who is left to buy for')">🎁 Gift-list note</button>
+</div>
 <p>
-  <button onclick=send()>Post it 📬</button>
   <button onclick=brief()>Daily brief</button>
   <button onclick=loadNotes()>Show notes</button>
   <button onclick=conns()>Connectors</button>
   <button onclick=knit()>🧶 Knit my notes into a sweater</button>
   <button onclick=publish()>📌 Publish sweater to GitHub cardwall</button>
   <button onclick=syncTasks()>✅ Sync tasks to GitHub issues</button>
-  <button onclick=voiceIn()>🎤 Speak a note</button>
   <button onclick=voiceBrief()>🔊 Hear the brief</button>
-  <button onclick=callElf()>📞 Call the elf</button>
   <a href="/video"><button type=button>🎬 Little video</button></a>
   <a href="/card.svg"><button type=button>🖼️ Picture card</button></a>
   <button onclick=evidence()>🔎 Live evidence</button>
@@ -1388,12 +1395,11 @@ l.innerHTML=Array.from({length:36},(_,i)=>`<span style="background:${cols[i%5]};
 async function j(u,o){const r=await fetch(u,o);return r.json()}
 function esc(x){return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
 function show(x){out.innerHTML='<div class=card>'+esc(x)+'</div>'}
-async function send(){
-  const v=t.value.trim(); if(!v) return;
+async function presetNote(v){
   show('Posting…');
   try{
     const r=await j('/api/note',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
-    show(r.reply||JSON.stringify(r)); t.value=''; loadNotes();
+    show(r.reply||JSON.stringify(r)); loadNotes();
   }catch(e){show('Error: '+e)}
 }
 async function brief(){
@@ -1433,7 +1439,7 @@ async function loadGithub(){
 async function knit(){
   sweater.innerHTML='<div class=card>Knitting…</div>';
   try{
-    const v=t.value.trim();
+    const v='';
     const r=await j('/api/sweater',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
     sweater.innerHTML='<div class=card>'+r.svg+'<div class=meta>seeded from: '+esc(r.seed_text)+'</div></div>';
   }catch(e){sweater.innerHTML='<div class=card>Error: '+esc(e)+'</div>'}
@@ -1441,7 +1447,7 @@ async function knit(){
 async function publish(){
   show('Publishing to the cardwall…');
   try{
-    const v=t.value.trim();
+    const v='';
     const r=await j('/api/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
     if(r.ok){show('📌 On the cardwall: '+r.issue.html_url)}else{show('Publish failed: '+r.error)}
     loadCardwall();
@@ -1468,13 +1474,6 @@ async function evidence(){
     if(r.next_stitch) stitch.innerHTML='<div class=card>🧵 <b>Next stitch:</b> '+esc(r.next_stitch.action)+' <span class=meta>('+esc(r.next_stitch.why)+')</span></div>';
   }catch(e){show('Error: '+e)}
 }
-function voiceIn(){
-  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!SR){show('Voice input not supported in this browser — type it instead.');return}
-  const rec=new SR(); rec.lang='en-US'; show('🎤 Listening…');
-  rec.onresult=e=>{t.value=e.results[0][0].transcript; send()};
-  rec.onerror=e=>show('Voice error: '+e.error); rec.start();
-}
 async function voiceBrief(){
   try{const r=await j('/api/brief'); show(r.brief);
     const u=new SpeechSynthesisUtterance(r.brief.replace(/[#*]/g,'')); u.rate=1.02; speechSynthesis.speak(u);
@@ -1487,22 +1486,6 @@ async function checkin(){show('Elf checking in…');
   try{const r=await j('/api/checkin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   show(r.ok?('🎄 Check-in posted: '+r.issue+(r.deduped?' (already posted today)':'')):('Check-in failed: '+r.error));loadCardwall()}
   catch(e){show('Error: '+e)}}
-let calling=false;
-function callElf(){
-  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(calling){calling=false;speechSynthesis.cancel();show('📞 Call ended.');return}
-  if(!SR){show('📞 Browser voice call needs Chrome/Edge speech recognition. Real outbound phone call needs a Twilio account + number — not connected, not faked.');return}
-  calling=true; show('📞 Calling the elf… (browser voice call, tap Call again to hang up)');
-  const greet=new SpeechSynthesisUtterance('North Pole Post, elf speaking. Ask me about your notes, or say brief.'); 
-  greet.onend=()=>{if(calling)listen()}; speechSynthesis.speak(greet);
-  function listen(){const rec=new SR();rec.lang='en-US';
-    rec.onresult=async e=>{const q=e.results[0][0].transcript;show('📞 You: '+q);
-      let ans; if(/brief/i.test(q)){const r=await j('/api/brief');ans=r.brief}
-      else{const r=await j('/api/note',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q.endsWith('?')?q:q+'?'})});ans=r.reply||'Filed.'}
-      show('📞 You: '+q+'\\n🧝 Elf: '+ans);
-      const u=new SpeechSynthesisUtterance(ans.replace(/[#*]/g,''));u.onend=()=>{if(calling)listen()};speechSynthesis.speak(u)};
-    rec.onerror=e=>{if(calling)show('📞 Call error: '+e.error)};rec.start()}
-}
 [loadNotes,loadGithub,loadCardwall,evidence].forEach(f=>{try{f()}catch(e){console.error(e)}});
 </script>
 """
@@ -1517,7 +1500,7 @@ def home_summary():
             t=tasks[0]
             stitch=f"🧵 <b>Next stitch:</b> {e(t['text'])}" + (f" <span class=meta>(due {e(str(t['due']))})</span>" if t.get("due") else "")
         else:
-            stitch="🧵 <b>Next stitch:</b> drop me a thought and I'll file it — workshop is quiet."
+            stitch="🧵 <b>Next stitch:</b> tap a continent or a watch button — workshop is quiet."
         recent="".join(f"<div>#{n['id']} {e(n['text'][:120])} <span class=meta>({e(n['kind'])})</span></div>" for n in notes[:3])
         return (f"<div class=card>{stitch}<div class=meta>{len(tasks)} open task(s)/reminder(s) · {len(notes)} open note(s)</div>"
                 + (f"<div style='margin-top:8px'><b>Latest filed:</b>{recent}</div>" if recent else "")
